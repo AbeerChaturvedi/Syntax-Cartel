@@ -14,7 +14,6 @@ import json
 import os
 import time
 from datetime import datetime, timedelta
-from typing import List, Optional, Dict
 
 import numpy as np
 
@@ -25,12 +24,11 @@ except ImportError:
     AIOHTTP_AVAILABLE = False
 
 from utils.config import (
+    HISTORICAL_DATA_DIR,
     POLYGON_API_KEY,
     POLYGON_RATE_LIMIT_PER_MIN,
-    HISTORICAL_DATA_DIR,
 )
 from utils.logger import ingestion_log as log
-
 
 # Assets we track (matches state_builder.TRACKED_ASSETS)
 BACKFILL_TICKERS = [
@@ -97,7 +95,7 @@ class HistoricalDataLoader:
     def __init__(self):
         self.api_key = POLYGON_API_KEY
         self._rate_limiter = RateLimiter(max_per_minute=POLYGON_RATE_LIMIT_PER_MIN)
-        self._session: Optional[aiohttp.ClientSession] = None
+        self._session: aiohttp.ClientSession | None = None
         os.makedirs(HISTORICAL_DATA_DIR, exist_ok=True)
 
     async def _get_session(self) -> "aiohttp.ClientSession":
@@ -116,7 +114,7 @@ class HistoricalDataLoader:
         end_date: str,
         timespan: str = "day",
         multiplier: int = 1,
-    ) -> List[dict]:
+    ) -> list[dict]:
         """
         Fetch OHLCV data from Polygon.io with pagination + rate limiting.
 
@@ -189,7 +187,7 @@ class HistoricalDataLoader:
                         url = f"{url}&apiKey={self.api_key}"
                     params = None  # params are embedded in next_url
 
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 log.warning(f"Polygon request timeout for {ticker}")
                 break
             except Exception as e:
@@ -199,7 +197,7 @@ class HistoricalDataLoader:
         log.info(f"Fetched {len(all_results)} bars for {ticker} ({start_date} → {end_date})")
         return all_results
 
-    def _validate_ohlcv(self, bar: dict, ticker: str) -> Optional[dict]:
+    def _validate_ohlcv(self, bar: dict, ticker: str) -> dict | None:
         """
         Validate a single OHLCV bar.
         Rejects: negative prices, zero volume, future timestamps, NaN values.
@@ -239,7 +237,7 @@ class HistoricalDataLoader:
         except (TypeError, ValueError):
             return None
 
-    def _forward_fill_gaps(self, bars: List[dict]) -> List[dict]:
+    def _forward_fill_gaps(self, bars: list[dict]) -> list[dict]:
         """Fill missing trading days using forward-fill."""
         if len(bars) < 2:
             return bars
@@ -266,10 +264,10 @@ class HistoricalDataLoader:
 
     async def backfill(
         self,
-        tickers: List[str] = None,
+        tickers: list[str] | None = None,
         start_date: str = "2019-01-01",
-        end_date: str = None,
-    ) -> Dict[str, int]:
+        end_date: str | None = None,
+    ) -> dict[str, int]:
         """
         Full backfill pipeline: fetch → validate → forward-fill → save.
 
@@ -309,7 +307,7 @@ class HistoricalDataLoader:
         log.info(f"Backfill complete: {total_bars} total bars across {len(results)} tickers")
         return results
 
-    def _save_to_cache(self, ticker: str, bars: List[dict]):
+    def _save_to_cache(self, ticker: str, bars: list[dict]):
         """Save fetched data to local JSON file (canonical) and a CSV sibling
         that the historical replay engine can read directly."""
         # JSON cache (canonical, full OHLCV)
@@ -337,7 +335,7 @@ class HistoricalDataLoader:
         except Exception as e:
             log.warning(f"CSV sibling write failed for {ticker}: {e}")
 
-    def load_from_cache(self, ticker: str) -> List[dict]:
+    def load_from_cache(self, ticker: str) -> list[dict]:
         """Load previously fetched data from cache."""
         path = os.path.join(HISTORICAL_DATA_DIR, f"{ticker}_daily.json")
         if not os.path.exists(path):
@@ -423,11 +421,11 @@ class HistoricalDataLoader:
                         "date": d,
                         "open": round(float(o), 4),
                         "high": round(float(h), 4),
-                        "low": round(float(l), 4),
+                        "low": round(float(low), 4),
                         "close": round(float(c), 4),
                         "volume": int(v),
                     }
-                    for d, o, h, l, c, v in zip(dates, opens, highs, lows, closes, volumes)
+                    for d, o, h, low, c, v in zip(dates, opens, highs, lows, closes, volumes, strict=True)
                 ]
                 # Tag the file name with the window so multiple windows coexist
                 tagged = f"{ticker}_{label}"
@@ -451,7 +449,7 @@ class HistoricalDataLoader:
         return total_saved
 
 
-def _business_days(start: str, end: str) -> List[str]:
+def _business_days(start: str, end: str) -> list[str]:
     """Return business-day ISO date strings between start and end (inclusive)."""
     s = datetime.strptime(start, "%Y-%m-%d")
     e = datetime.strptime(end, "%Y-%m-%d")

@@ -22,14 +22,12 @@ The engine emits ticks in the canonical simulator format so downstream
 code (ensemble, watermark, persistence) needs zero changes.
 """
 import asyncio
-import os
-import time
-from datetime import datetime, timezone
+import contextlib
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
 
 import numpy as np
-
 from utils.config import REPLAY_DATA_DIR, REPLAY_SPEED_MULTIPLIER
 from utils.logger import pipeline_log
 
@@ -37,17 +35,17 @@ from utils.logger import pipeline_log
 class HistoricalReplay:
     """Replays CSV-stored OHLCV bars through the live pipeline."""
 
-    def __init__(self, data_dir: Optional[str] = None):
+    def __init__(self, data_dir: str | None = None):
         self.data_dir = Path(data_dir or REPLAY_DATA_DIR)
         self._running = False
-        self._current_frame: Optional[Dict] = None
-        self._frames: List[Dict] = []
+        self._current_frame: dict | None = None
+        self._frames: list[dict] = []
         self._index = 0
         self._tick_count = 0
-        self._task: Optional[asyncio.Task] = None
+        self._task: asyncio.Task | None = None
         self._speed_multiplier = float(REPLAY_SPEED_MULTIPLIER)
-        self._start_date: Optional[str] = None
-        self._end_date: Optional[str] = None
+        self._start_date: str | None = None
+        self._end_date: str | None = None
         self._asset_classes = {
             "SPY": "EQUITY", "QQQ": "EQUITY", "DIA": "EQUITY", "IWM": "EQUITY",
             "XLF": "EQUITY", "JPM": "EQUITY", "GS": "EQUITY", "BAC": "EQUITY",
@@ -60,7 +58,7 @@ class HistoricalReplay:
         }
 
     # ── loading ────────────────────────────────────────────────────
-    def load_window(self, start_date: str, end_date: str, tickers: Optional[List[str]] = None) -> int:
+    def load_window(self, start_date: str, end_date: str, tickers: list[str] | None = None) -> int:
         """Load OHLCV data for a date window into memory."""
         self._start_date = start_date
         self._end_date = end_date
@@ -69,8 +67,7 @@ class HistoricalReplay:
             tickers = list(self._asset_classes.keys())
 
         # { date: { ticker: close_price } }
-        per_date: Dict[str, Dict[str, float]] = {}
-        prev_close: Dict[str, float] = {}
+        per_date: dict[str, dict[str, float]] = {}
 
         loaded_tickers = []
         for t in tickers:
@@ -112,7 +109,7 @@ class HistoricalReplay:
         return len(self._frames)
 
     # ── streaming ──────────────────────────────────────────────────
-    async def start(self, on_tick: Callable[[dict], "asyncio.Future"], speed_multiplier: Optional[float] = None):
+    async def start(self, on_tick: Callable[[dict], "asyncio.Future"], speed_multiplier: float | None = None):
         """Kick off the replay task."""
         if self._running:
             return False
@@ -127,13 +124,11 @@ class HistoricalReplay:
     async def stop(self):
         self._running = False
         if self._task:
-            try:
+            with contextlib.suppress(Exception):
                 await asyncio.wait_for(self._task, timeout=2.0)
-            except Exception:
-                pass
             self._task = None
 
-    def status(self) -> Dict:
+    def status(self) -> dict:
         total = len(self._frames)
         return {
             "running": self._running,
@@ -149,16 +144,17 @@ class HistoricalReplay:
 
     # ── internal run loop ──────────────────────────────────────────
     async def _run(self, on_tick: Callable[[dict], "asyncio.Future"]):
-        prev_close: Dict[str, float] = {}
         # For each daily close we synthesize `intra_ticks` intraday ticks
         # so the ensemble has enough samples per day to compute rolling
         # statistics.  Path is a cosmetic random-walk whose endpoints
         # are the previous close → current close.
+        rng = np.random.default_rng(42)
         intra_ticks_per_bar = 4
+        prev_close: dict[str, float] = {}
         # Sleep budget per emitted intraday tick
-        # 1 trading day at 1× = 1 day wall-time (too slow).  Default
+        # 1 trading day at 1x = 1 day wall-time (too slow).  Default
         # speed_multiplier (60) → 1 day = 24 min; judges can crank to
-        # 1000× for a full crisis window in minutes.
+        # 1000x for a full crisis window in minutes.
         base_day_seconds = 86400.0
 
         while self._running and self._index < len(self._frames):
@@ -180,7 +176,7 @@ class HistoricalReplay:
                     prev = prev_close.get(ticker, close)
                     # Linear blend + small gaussian jitter (annualized vol ~20%)
                     mid = prev + (close - prev) * t
-                    jitter = np.random.normal(0, abs(mid) * 0.002)
+                    jitter = 0.0 if step == intra_ticks_per_bar - 1 else rng.normal(0, abs(mid) * 0.002)
                     px = float(mid + jitter)
                     pct = 0.0
                     if prev > 0:
@@ -190,7 +186,7 @@ class HistoricalReplay:
                         "price": round(px, 6),
                         "price_change": round(px - prev, 6),
                         "pct_change": round(pct, 4),
-                        "volume": int(np.random.exponential(100_000)),
+                        "volume": int(rng.exponential(100_000)),
                         "bid": round(px - spread, 6),
                         "ask": round(px + spread, 6),
                         "spread_bps": round((2 * spread / max(px, 1e-9)) * 10_000, 2),
@@ -201,10 +197,10 @@ class HistoricalReplay:
                 # Build canonical tick payload
                 self._tick_count += 1
                 epoch_ms = int(datetime.strptime(frame["date"], "%Y-%m-%d")
-                               .replace(tzinfo=timezone.utc).timestamp() * 1000
+                               .replace(tzinfo=UTC).timestamp() * 1000
                                + step * 3_600_000 * 6)  # 6-hour-ish spacing within day
                 tick = {
-                    "timestamp": datetime.fromtimestamp(epoch_ms / 1000, tz=timezone.utc).isoformat(),
+                    "timestamp": datetime.fromtimestamp(epoch_ms / 1000, tz=UTC).isoformat(),
                     "epoch_ms": epoch_ms,
                     "tick_id": self._tick_count,
                     "crisis_mode": False,
@@ -231,10 +227,10 @@ class HistoricalReplay:
         self._running = False
 
 
-def _read_csv(path: Path) -> List[Dict[str, str]]:
+def _read_csv(path: Path) -> list[dict[str, str]]:
     """Light-weight CSV reader (no pandas dep)."""
     import csv
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         reader = csv.DictReader(f)
         # normalise header case
         return [{k.lower(): v for k, v in row.items()} for row in reader]

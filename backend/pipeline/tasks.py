@@ -1,16 +1,18 @@
 import asyncio
 import time
-from typing import Optional, Dict
-from utils.logger import pipeline_log
-from utils.config import ENABLE_SIMULATOR, MODEL_CHECKPOINT_PERIODIC_SEC, MODEL_CHECKPOINT_ON_CRISIS
-from utils.model_persistence import get_checkpoint_manager
+from datetime import UTC
 
-from ingestion.simulator import simulator
+import globals as g
+from database.persistence import persist_scores
 from ingestion.redis_streams import redis_streams
+from ingestion.simulator import simulator
 from ingestion.watermark import watermark
 from models.ensemble import ensemble
-from database.persistence import persist_scores
-import globals as g
+from utils.background import spawn
+from utils.config import ENABLE_SIMULATOR, MODEL_CHECKPOINT_ON_CRISIS, MODEL_CHECKPOINT_PERIODIC_SEC
+from utils.logger import pipeline_log
+from utils.model_persistence import get_checkpoint_manager
+
 
 async def _periodic_checkpoint_loop():
     """Save a warm checkpoint every MODEL_CHECKPOINT_PERIODIC_SEC seconds."""
@@ -25,7 +27,7 @@ async def _periodic_checkpoint_loop():
         except Exception as e:
             pipeline_log.warning(f"periodic checkpoint failed: {e}")
 
-def _build_heartbeat_tick() -> Optional[dict]:
+def _build_heartbeat_tick() -> dict | None:
     """Build a tick carrying the latest real prices from Finnhub + Twelve Data.
 
     Used in hybrid mode when no live trades are flowing (e.g. US market is
@@ -34,7 +36,7 @@ def _build_heartbeat_tick() -> Optional[dict]:
     the simulator).
     """
     import numpy as np
-    assets: Dict[str, dict] = {}
+    assets: dict[str, dict] = {}
     # Equities + crypto from Finnhub
     try:
         from ingestion.finnhub_connector import FINNHUB_SYMBOL_MAP
@@ -96,9 +98,9 @@ def _build_heartbeat_tick() -> Optional[dict]:
     if not assets:
         return None
 
-    from datetime import datetime, timezone
+    from datetime import datetime
     return {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "epoch_ms": int(time.time() * 1000),
         "tick_id": simulator.tick_count + 1,
         "source": "heartbeat",
@@ -130,8 +132,9 @@ async def ingestion_producer():
                 if tick_data is None:
                     tick_data = simulator.generate_tick()
 
-            tick_data = watermark.ingest("simulator", tick_data)
-            await redis_streams.publish_tick(tick_data)
+            tick_data = watermark.ingest("heartbeat" if tick_data.get("source") == "heartbeat" else "simulator", tick_data)
+            if tick_data["advances_source"]:
+                await redis_streams.publish_tick(tick_data)
             await asyncio.sleep(g._tick_rate)
         except Exception as e:
             g._system_metrics["pipeline_errors"] += 1
@@ -142,9 +145,10 @@ async def _finnhub_tick_handler(tick_data: dict):
     try:
         if ENABLE_SIMULATOR and simulator.crisis_mode:
             return  # Drop live data during crisis injection
-            
+
         tick_data = watermark.ingest("finnhub", tick_data)
-        await redis_streams.publish_tick(tick_data)
+        if tick_data["advances_source"]:
+            await redis_streams.publish_tick(tick_data)
     except Exception as e:
         pipeline_log.error(f"Finnhub tick relay error: {e}")
 
@@ -213,13 +217,13 @@ async def inference_consumer():
                     and (time.time() - g._last_crisis_ckpt_ts) > 600
                 ):
                     g._last_crisis_ckpt_ts = time.time()
-                    async def _crisis_ckpt():
+                    async def _crisis_ckpt(sev=sev):
                         try:
                             get_checkpoint_manager().save()
                             pipeline_log.info(f"crisis checkpoint saved (sev={sev})")
                         except Exception as e:
                             pipeline_log.warning(f"crisis checkpoint failed: {e}")
-                    asyncio.create_task(_crisis_ckpt())
+                    spawn(_crisis_ckpt())
 
                 await g.manager.broadcast(result)
                 g._system_metrics["total_broadcasts"] += 1
@@ -230,7 +234,7 @@ async def inference_consumer():
                 if alert:
                     await redis_streams.publish_alert(alert)
 
-                asyncio.create_task(persist_scores(result, tick_data))
+                spawn(persist_scores(result, tick_data))
 
             elapsed_ms = (time.monotonic() - start) * 1000
             _track_pipeline_latency(elapsed_ms)

@@ -16,12 +16,14 @@ import asyncio
 import json
 import time
 import urllib.request
-import numpy as np
 from collections import defaultdict
-from typing import Optional, Callable, Awaitable
+from collections.abc import Awaitable, Callable
+from datetime import UTC
 
-from utils.logger import ingestion_log as log
+import numpy as np
+from utils.background import spawn
 from utils.circuit_breaker import CircuitBreaker
+from utils.logger import ingestion_log as log
 
 try:
     import websockets
@@ -48,7 +50,7 @@ SUBSCRIBE_SYMBOLS = list(FINNHUB_SYMBOL_MAP.keys())
 class FinnhubConnector:
     """
     Real-time market data ingestion from Finnhub WebSocket.
-    
+
     Aggregates raw trade ticks into OHLCV micro-candles at configurable
     intervals, then emits normalized tick payloads compatible with our
     ML pipeline (same format as simulator.generate_tick()).
@@ -56,7 +58,7 @@ class FinnhubConnector:
 
     FINNHUB_WS_URL = "wss://ws.finnhub.io"
 
-    def __init__(self, api_key: str, aggregation_interval: float = None):
+    def __init__(self, api_key: str, aggregation_interval: float | None = None):
         from utils.config import FINNHUB_AGGREGATION_INTERVAL
         self.api_key = api_key
         self.aggregation_interval = aggregation_interval or FINNHUB_AGGREGATION_INTERVAL
@@ -65,7 +67,7 @@ class FinnhubConnector:
         self._circuit = CircuitBreaker("finnhub_ws", failure_threshold=3, recovery_timeout=60.0)
         self._reconnect_delay = 1.0
         self._max_reconnect_delay = 60.0
-        
+
         # Per-symbol aggregation buffers
         self._trade_buffer: dict[str, list] = defaultdict(list)
         self._last_prices: dict[str, float] = {}
@@ -73,9 +75,9 @@ class FinnhubConnector:
         self._tick_count = 0
         self._last_trade_ts: dict[str, float] = {}  # For dedup
         self._last_trade_price: dict[str, float] = {}  # For dedup
-        
+
         # Callback for emitting ticks
-        self._on_tick: Optional[Callable[[dict], Awaitable[None]]] = None
+        self._on_tick: Callable[[dict], Awaitable[None]] | None = None
 
     @property
     def connected(self) -> bool:
@@ -93,10 +95,10 @@ class FinnhubConnector:
 
         self._on_tick = on_tick
         self._running = True
-        asyncio.create_task(self._connection_loop())
+        spawn(self._connection_loop())
         # Seed initial prices via REST so the heartbeat path has real data
         # even when no live trades flow (e.g. market is closed).
-        asyncio.create_task(self._seed_initial_quotes())
+        spawn(self._seed_initial_quotes())
         log.info("Finnhub connector started", extra={"component": "finnhub"})
         return True
 
@@ -191,7 +193,7 @@ class FinnhubConnector:
                 self._circuit.record_failure()
                 self._ws = None
                 log.warning(f"Finnhub connection lost: {e}", extra={"component": "finnhub"})
-                
+
                 if self._running:
                     await asyncio.sleep(self._reconnect_delay)
                     self._reconnect_delay = min(self._reconnect_delay * 2, self._max_reconnect_delay)
@@ -246,7 +248,7 @@ class FinnhubConnector:
             if tick_data and self._on_tick:
                 await self._on_tick(tick_data)
 
-    def _build_tick(self) -> Optional[dict]:
+    def _build_tick(self) -> dict | None:
         """Build a normalized tick payload from buffered trades.
 
         Finnhub covers US equities + crypto.  Live Forex prices are
@@ -330,11 +332,11 @@ class FinnhubConnector:
 
         self._tick_count += 1
 
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         return {
             "tick_id": self._tick_count,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "epoch_ms": int(time.time() * 1000),
             "source": "finnhub_live",
             "crisis_mode": False,
@@ -354,7 +356,7 @@ class FinnhubConnector:
 
 
 # Singleton (lazy — needs API key from config)
-finnhub_connector: Optional[FinnhubConnector] = None
+finnhub_connector: FinnhubConnector | None = None
 
 
 def get_finnhub_connector(api_key: str) -> FinnhubConnector:
