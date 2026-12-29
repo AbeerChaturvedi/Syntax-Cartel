@@ -14,6 +14,7 @@ from collections import deque
 
 import numpy as np
 from scipy.stats import rankdata
+from utils.correlation import row_correlation
 
 
 class CISSScorer:
@@ -211,7 +212,7 @@ class CISSScorer:
             for s in segments
         ])
 
-        corr = np.corrcoef(data)
+        corr = row_correlation(data)
         corr = np.nan_to_num(corr, nan=0.0)
         corr = np.clip(corr, -1, 1)
         np.fill_diagonal(corr, 1.0)

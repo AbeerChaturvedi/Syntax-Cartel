@@ -11,6 +11,7 @@ from collections import deque
 
 import numpy as np
 from utils.config import STATE_VECTOR_DIM
+from utils.correlation import row_correlation
 
 # Canonical asset ordering -- MUST match across all modules
 TRACKED_ASSETS = [
@@ -170,7 +171,7 @@ class StateBuilder:
             returns_matrix.append(returns)
 
         returns_matrix = np.array(returns_matrix)
-        corr = np.corrcoef(returns_matrix)
+        corr = row_correlation(returns_matrix)
         corr = np.nan_to_num(corr, nan=0.0, posinf=0.0, neginf=0.0)
         np.fill_diagonal(corr, 1.0)
 

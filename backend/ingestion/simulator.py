@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import ClassVar
 
 import numpy as np
+from utils.correlation import row_correlation
 
 
 class MarketSimulator:
@@ -175,7 +176,7 @@ class MarketSimulator:
                 r = np.diff(np.log(list(self._history[t])[-31:]))
                 returns_matrix.append(r)
             returns_matrix = np.array(returns_matrix)
-            actual_corr = np.corrcoef(returns_matrix)
+            actual_corr = row_correlation(returns_matrix)
             actual_corr = np.nan_to_num(actual_corr, nan=0.0)
 
             # Average absolute correlation as contagion proxy

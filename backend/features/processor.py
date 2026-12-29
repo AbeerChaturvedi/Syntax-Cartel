@@ -8,6 +8,7 @@ data gracefully.
 from collections import deque
 
 import numpy as np
+from utils.correlation import row_correlation
 
 
 class FeatureProcessor:
@@ -124,7 +125,7 @@ class FeatureProcessor:
             r = list(self._return_buffers[t])[-min_len:]
             returns_matrix.append(r)
 
-        corr = np.corrcoef(returns_matrix)
+        corr = row_correlation(returns_matrix)
         return np.nan_to_num(corr, nan=0.0)
 
 

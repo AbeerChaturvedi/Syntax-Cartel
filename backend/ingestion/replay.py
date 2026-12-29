@@ -60,6 +60,11 @@ class HistoricalReplay:
     # ── loading ────────────────────────────────────────────────────
     def load_window(self, start_date: str, end_date: str, tickers: list[str] | None = None) -> int:
         """Load OHLCV data for a date window into memory."""
+        if self._running:
+            raise RuntimeError("Stop replay before replacing the window")
+        self._frames = []
+        self._index = self._tick_count = 0
+        self._current_frame = None
         self._start_date = start_date
         self._end_date = end_date
 
@@ -82,11 +87,14 @@ class HistoricalReplay:
             loaded_tickers.append(t)
             for row in rows:
                 d = row.get("date", "")
-                if not (start_date <= d <= end_date):
+                if not d or not (start_date <= d <= end_date):
                     continue
                 try:
+                    datetime.strptime(d, "%Y-%m-%d")
                     close = float(row["close"])
-                except (KeyError, ValueError):
+                    if not np.isfinite(close) or close <= 0:
+                        continue
+                except (KeyError, TypeError, ValueError):
                     continue
                 per_date.setdefault(d, {})[t] = close
 
