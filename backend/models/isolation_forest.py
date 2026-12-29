@@ -2,11 +2,12 @@
 Isolation Forest — Unsupervised Global Anomaly Detector
 Detects cross-sectional outliers in market state vectors.
 """
+import os
+
+import joblib
 import numpy as np
 from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import StandardScaler
-import joblib
-import os
 
 MODEL_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "models", "isolation_forest.pkl")
 SCALER_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "models", "if_scaler.pkl")
@@ -84,7 +85,7 @@ class AnomalyDetectorIF:
         anomaly_scores = 1.0 / (1.0 + np.exp(5 * raw_scores))
         return np.clip(anomaly_scores, 0, 1)
 
-    def get_feature_importance(self, state_vector: np.ndarray, feature_names: list = None) -> dict:
+    def get_feature_importance(self, state_vector: np.ndarray, feature_names: list | None = None) -> dict:
         """
         Approximate feature importance using vectorized perturbation analysis.
         Returns dict of feature_name -> contribution_score for ALL features
@@ -124,14 +125,14 @@ class AnomalyDetectorIF:
 
     def _auto_train(self):
         """Generate synthetic normal data and train.
-        
+
         Uses a distribution that matches real-world calm market conditions:
         - Returns: ~N(0, 0.003) for typical intraday moves
         - Vol: clustered around 0.002-0.005
         - Max abs return: typically < 0.01 in calm markets
         """
         np.random.seed(42)
-        # 60 features: 15 assets × 4 features each (bonds/rates removed)
+        # 60 features: 15 assets x 4 features each (bonds/rates removed)
         n_features = 60
         n_samples = 5000
 
@@ -147,12 +148,12 @@ class AnomalyDetectorIF:
 
         self.train(normal_data)
 
-    def save(self, model_path: str = None, scaler_path: str = None):
+    def save(self, model_path: str | None = None, scaler_path: str | None = None):
         os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
         joblib.dump(self.model, model_path or MODEL_PATH)
         joblib.dump(self.scaler, scaler_path or SCALER_PATH)
 
-    def load(self, model_path: str = None, scaler_path: str = None):
+    def load(self, model_path: str | None = None, scaler_path: str | None = None):
         mp = model_path or MODEL_PATH
         sp = scaler_path or SCALER_PATH
         if os.path.exists(mp) and os.path.exists(sp):

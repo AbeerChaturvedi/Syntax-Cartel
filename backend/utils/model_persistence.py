@@ -19,15 +19,13 @@ Strategy:
       we can refuse to load a checkpoint from an incompatible schema.
 """
 import json
-import os
 import shutil
 import tempfile
 import time
 from pathlib import Path
-from typing import Dict, Any
+from typing import Any
 
 import numpy as np
-
 
 CHECKPOINT_VERSION = "v3.0"
 
@@ -40,7 +38,7 @@ class CheckpointManager:
         self.dir.mkdir(parents=True, exist_ok=True)
 
     # ── save ────────────────────────────────────────────────────────
-    def save(self) -> Dict[str, Any]:
+    def save(self) -> dict[str, Any]:
         """Snapshot all stateful components atomically."""
         tmp = Path(tempfile.mkdtemp(prefix="velure_ckpt_", dir=str(self.dir)))
         try:
@@ -76,7 +74,7 @@ class CheckpointManager:
             raise RuntimeError(f"Checkpoint save failed: {e}") from e
 
     # ── load ────────────────────────────────────────────────────────
-    def load(self) -> Dict[str, Any]:
+    def load(self) -> dict[str, Any]:
         """Restore state from the latest `current` checkpoint."""
         src = self.dir / "current"
         manifest_path = src / "manifest.json"
@@ -99,8 +97,8 @@ class CheckpointManager:
     # ── per-component ──────────────────────────────────────────────
     def _save_isolation_forest(self, tmp: Path, manifest: dict):
         try:
-            from models.isolation_forest import anomaly_detector_if
             import joblib
+            from models.isolation_forest import anomaly_detector_if
             joblib.dump(anomaly_detector_if.model, tmp / "if_model.pkl")
             joblib.dump(anomaly_detector_if.scaler, tmp / "if_scaler.pkl")
             manifest["components"].append({
@@ -113,8 +111,8 @@ class CheckpointManager:
 
     def _load_isolation_forest(self, src: Path) -> bool:
         try:
-            from models.isolation_forest import anomaly_detector_if
             import joblib
+            from models.isolation_forest import anomaly_detector_if
             mp = src / "if_model.pkl"
             sp = src / "if_scaler.pkl"
             if not (mp.exists() and sp.exists()):
@@ -128,7 +126,6 @@ class CheckpointManager:
             else:
                 # Scaler is unfitted but model was loaded — keep the loaded
                 # model and just refit the scaler rather than discarding both
-                from models.isolation_forest import anomaly_detector_if as _aif
                 if hasattr(anomaly_detector_if.model, 'estimators_') and anomaly_detector_if.model.estimators_:
                     # Model is valid, only scaler needs a warm-up pass
                     anomaly_detector_if.is_fitted = False  # will auto-fit scaler on next tick
@@ -195,8 +192,9 @@ class CheckpointManager:
 
     def _load_ciss(self, src: Path) -> bool:
         try:
-            from models.ciss_scorer import ciss_scorer
             from collections import deque
+
+            from models.ciss_scorer import ciss_scorer
             p = src / "ciss_buffers.npz"
             if not p.exists():
                 return False
@@ -229,8 +227,9 @@ class CheckpointManager:
 
     def _load_merton(self, src: Path) -> bool:
         try:
-            from models.merton_model import merton_model
             from collections import deque
+
+            from models.merton_model import merton_model
             p = src / "merton_buffers.npz"
             if not p.exists():
                 return False
@@ -267,8 +266,9 @@ class CheckpointManager:
 
     def _load_copula(self, src: Path) -> bool:
         try:
-            from models.copula_model import copula_model
             from collections import deque
+
+            from models.copula_model import copula_model
             p = src / "copula_state.npz"
             if not p.exists():
                 return False

@@ -1,22 +1,23 @@
 import asyncio
-from fastapi import FastAPI
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
-from utils.logger import pipeline_log, db_log
-from utils.config import FINNHUB_API_KEY, TWELVE_DATA_API_KEY, TWELVE_DATA_POLL_INTERVAL, DATA_MODE
-from utils.alerting import alert_dispatcher
-from utils.model_persistence import get_checkpoint_manager, CHECKPOINT_VERSION
+import globals as g
+from database.persistence import init_db
+from fastapi import FastAPI
 from ingestion.redis_streams import redis_streams
 from models.ensemble import ensemble
-import globals as g
+from pipeline.tasks import _finnhub_tick_handler, _periodic_checkpoint_loop, data_pipeline
+from utils.alerting import alert_dispatcher
+from utils.config import FINNHUB_API_KEY, TWELVE_DATA_API_KEY, TWELVE_DATA_POLL_INTERVAL
+from utils.logger import db_log, pipeline_log
+from utils.model_persistence import CHECKPOINT_VERSION, get_checkpoint_manager
 
-from database.persistence import init_db
-from pipeline.tasks import data_pipeline, _periodic_checkpoint_loop, _finnhub_tick_handler
 
 def _compute_model_version_and_hash() -> tuple[str, str, dict]:
     """Return (model_version, checkpoint_hash, components_dict)."""
     import hashlib
     from pathlib import Path
+
     from utils.config import MODEL_CHECKPOINT_DIR
     cur = Path(MODEL_CHECKPOINT_DIR) / "current"
     components = {
@@ -35,7 +36,7 @@ def _compute_model_version_and_hash() -> tuple[str, str, dict]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Start background pipeline on app startup, stop on shutdown."""
-    
+
     g._pipeline_running = True
 
     # Initialize Redis Streams
@@ -170,10 +171,8 @@ async def lifespan(app: FastAPI):
     for t in (g._pipeline_task, g._checkpoint_task):
         if t:
             t.cancel()
-            try:
+            with suppress(asyncio.CancelledError):
                 await t
-            except asyncio.CancelledError:
-                pass
     await redis_streams.disconnect()
     if g._db_pool:
         await g._db_pool.close()

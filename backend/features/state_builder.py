@@ -7,11 +7,10 @@ the same 60-dimensional state vector for ML models.
 
 State vector format: [latest_return, vol, mean_return, max_abs_return] x 15 assets
 """
-import numpy as np
 from collections import deque
-from typing import Dict, Optional
 
-from utils.config import NUM_ASSETS, STATE_VECTOR_DIM
+import numpy as np
+from utils.config import STATE_VECTOR_DIM
 
 # Canonical asset ordering -- MUST match across all modules
 TRACKED_ASSETS = [
@@ -41,16 +40,16 @@ class StateBuilder:
 
     def __init__(self, history_len: int = 300):
         self.history_len = history_len
-        self._history: Dict[str, deque] = {
+        self._history: dict[str, deque] = {
             t: deque(maxlen=history_len) for t in TRACKED_ASSETS
         }
         # Per-asset feature history: deque of (pct_change, rolling_volatility)
-        self._feature_history: Dict[str, deque] = {
+        self._feature_history: dict[str, deque] = {
             t: deque(maxlen=history_len) for t in TRACKED_ASSETS
         }
         self._tick_count = 0
-        self._latest_pct: Dict[str, float] = {t: 0.0 for t in TRACKED_ASSETS}
-        self._latest_vol: Dict[str, float] = {t: 0.0 for t in TRACKED_ASSETS}
+        self._latest_pct: dict[str, float] = {t: 0.0 for t in TRACKED_ASSETS}
+        self._latest_vol: dict[str, float] = {t: 0.0 for t in TRACKED_ASSETS}
 
     @property
     def tracked_assets(self) -> list:
@@ -85,7 +84,7 @@ class StateBuilder:
                 )
         self._tick_count += 1
 
-    def get_state_vector(self, tick_data: Optional[dict] = None) -> np.ndarray:
+    def get_state_vector(self, tick_data: dict | None = None) -> np.ndarray:
         """
         Build a 60-dimensional feature vector from current state.
 

@@ -1,10 +1,11 @@
 import asyncio
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
 
+from fastapi import APIRouter, HTTPException
 from ingestion.simulator import simulator
-from utils.logger import api_log
+from pydantic import BaseModel, Field
+from utils.background import spawn
 from utils.config import CRISIS_PRESETS, ENABLE_SIMULATOR
+from utils.logger import api_log
 
 router = APIRouter()
 
@@ -31,21 +32,21 @@ async def activate_stress_test(request: StressTestRequest):
     """
     if not ENABLE_SIMULATOR:
         raise HTTPException(status_code=400, detail="Crisis simulation requires ENABLE_SIMULATOR=true")
-        
+
     import globals as g
     if g._data_mode in ("finnhub", "hybrid") and getattr(g, "_finnhub", None):
         for k, v in g._finnhub._last_prices.items():
             if k in simulator.prices:
                 simulator.prices[k] = v
-                
+
     simulator.activate_crisis(intensity=request.intensity)
-    
+
     # Auto-deactivate after duration
     async def auto_deactivate():
         await asyncio.sleep(request.duration_seconds)
         simulator.deactivate_crisis()
-    
-    asyncio.create_task(auto_deactivate())
+
+    spawn(auto_deactivate())
 
     api_log.info(
         f"Stress test activated: intensity={request.intensity}, duration={request.duration_seconds}s",
@@ -83,7 +84,7 @@ async def activate_crisis_preset(request: CrisisPresetRequest):
         await asyncio.sleep(duration)
         simulator.deactivate_crisis()
 
-    asyncio.create_task(auto_deactivate())
+    spawn(auto_deactivate())
 
     return {
         "status": "crisis_activated",

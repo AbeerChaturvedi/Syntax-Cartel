@@ -1,7 +1,6 @@
-import asyncio
 from fastapi import APIRouter
-
 from globals import _finnhub
+from utils.background import spawn
 from utils.logger import api_log
 
 router = APIRouter()
@@ -16,7 +15,7 @@ async def finnhub_status():
 @router.post("/api/historical/backfill")
 async def trigger_backfill(
     start_date: str = "2019-01-01",
-    end_date: str = None,
+    end_date: str | None = None,
 ):
     """
     Trigger historical data backfill from Polygon.io.
@@ -30,7 +29,7 @@ async def trigger_backfill(
         except Exception as e:
             api_log.error(f"Backfill error: {e}")
 
-    asyncio.create_task(_run_backfill())
+    spawn(_run_backfill())
     return {"ok": True, "message": "Backfill started in background", "start_date": start_date}
 
 

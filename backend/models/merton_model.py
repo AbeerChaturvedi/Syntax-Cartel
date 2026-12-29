@@ -6,21 +6,22 @@ Computes probability of default for major financial institutions.
 Enhanced with SRISK (Systemic Risk Measure) from the research:
     SRISK = k * D - (1-k) * (1-LRMES) * E
 """
+from collections import deque
+from typing import ClassVar
+
 import numpy as np
 from scipy.stats import norm
-from typing import Dict, Optional
-from collections import deque
 
 
 class MertonModel:
     """
     Implements the Merton Distance-to-Default framework + SRISK.
-    
+
     Key equations:
         DD = [ln(A/L) + (mu - sigma^2/2)T] / (sigma * sqrt(T))
         PD = N(-DD)
         SRISK = k*D - (1-k)*(1-LRMES)*E
-    
+
     Where:
         A = market value of assets (estimated from equity + debt)
         L = default point (short-term debt + 0.5 * long-term debt)
@@ -33,7 +34,7 @@ class MertonModel:
 
     # Simplified balance sheet proxies for demo
     # In production, these come from SEC filings / Bloomberg
-    INSTITUTION_PROFILES = {
+    INSTITUTION_PROFILES: ClassVar = {
         "JPM": {"debt_ratio": 0.88, "lt_debt_ratio": 0.4, "market_cap_bn": 580, "name": "JPMorgan Chase"},
         "GS":  {"debt_ratio": 0.85, "lt_debt_ratio": 0.35, "market_cap_bn": 155, "name": "Goldman Sachs"},
         "BAC": {"debt_ratio": 0.89, "lt_debt_ratio": 0.42, "market_cap_bn": 310, "name": "Bank of America"},
@@ -48,18 +49,18 @@ class MertonModel:
         self.T = time_horizon
         self.rf = risk_free_rate
         self.k = 0.08  # Basel III regulatory capital ratio
-        self._vol_buffers: Dict[str, deque] = {
+        self._vol_buffers: dict[str, deque] = {
             ticker: deque(maxlen=500) for ticker in self.INSTITUTION_PROFILES
         }
-        self._price_buffers: Dict[str, deque] = {
+        self._price_buffers: dict[str, deque] = {
             ticker: deque(maxlen=1000) for ticker in self.INSTITUTION_PROFILES
         }
         # EWMA variance state per ticker (RiskMetrics lambda = 0.94)
-        self._ewma_var: Dict[str, float] = {
+        self._ewma_var: dict[str, float] = {
             ticker: 0.0 for ticker in self.INSTITUTION_PROFILES
         }
         # Tick counter for minute-return sampling
-        self._tick_count: Dict[str, int] = {
+        self._tick_count: dict[str, int] = {
             ticker: 0 for ticker in self.INSTITUTION_PROFILES
         }
 
@@ -69,7 +70,7 @@ class MertonModel:
             return
         self._price_buffers[ticker].append(price)
         self._tick_count[ticker] = self._tick_count.get(ticker, 0) + 1
-        
+
         # Compute block returns every BLOCK_TICKS ticks
         # Each bank ticker gets ~0.27 tps, so 10 ticks ≈ 37 seconds
         buf = self._price_buffers[ticker]
@@ -103,7 +104,7 @@ class MertonModel:
         lrmes = 1 - np.exp(-3.5 * beta_proxy * 0.4)
         return float(np.clip(lrmes, 0.02, 0.95))
 
-    def compute_distance_to_default(self, ticker: str) -> Optional[Dict]:
+    def compute_distance_to_default(self, ticker: str) -> dict | None:
         """
         Compute Distance-to-Default, Probability of Default, and SRISK.
         """
@@ -137,20 +138,20 @@ class MertonModel:
 
         # Step 1: Equity vol from EWMA of block returns
         ewma_var = self._ewma_var.get(ticker, 0.0)
-        
+
         if ewma_var > 0:
             block_vol = np.sqrt(ewma_var)
         else:
             returns = np.array(vol_data)
             block_vol = float(np.std(returns))
-        
+
         # Annualize: each block spans ~37 seconds (10 ticks per bank at 0.27 tps)
         # So blocks_per_trading_day = 23400 sec / 37 sec ≈ 632
         # Annual factor = 632 * 252 ≈ 159,264
         BLOCKS_PER_DAY = 632
         annual_factor = BLOCKS_PER_DAY * 252
         equity_vol = block_vol * np.sqrt(annual_factor)
-        
+
         # Clamp to realistic range (15% - 120% annualized)
         equity_vol = float(np.clip(equity_vol, 0.15, 1.20))
 
@@ -174,7 +175,7 @@ class MertonModel:
         drift = self.rf
         numerator = np.log(A / L) + (drift - 0.5 * asset_vol ** 2) * self.T
         denominator = asset_vol * np.sqrt(self.T)
-        
+
         DD = numerator / denominator if denominator > 1e-8 else 6.0
         DD = float(np.clip(DD, -2.0, 6.0))
 

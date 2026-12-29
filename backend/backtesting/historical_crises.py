@@ -14,7 +14,6 @@ is 0.  The harness computes ROC/AUC treating the ensemble's combined
 anomaly score as a continuous classifier.
 """
 from dataclasses import dataclass
-from typing import List
 
 
 @dataclass(frozen=True)
@@ -27,7 +26,7 @@ class CrisisWindow:
     description: str
 
 
-HISTORICAL_CRISES: List[CrisisWindow] = [
+HISTORICAL_CRISES: list[CrisisWindow] = [
     CrisisWindow(
         name="Lehman Collapse 2008",
         trigger_date="2008-09-15",
@@ -94,7 +93,7 @@ def get_by_name(name: str) -> CrisisWindow:
     raise KeyError(f"unknown crisis window: {name}")
 
 
-def list_all() -> List[dict]:
+def list_all() -> list[dict]:
     return [
         {
             "name": c.name,

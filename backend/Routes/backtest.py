@@ -1,11 +1,12 @@
 import asyncio
+
 import numpy as np
 from fastapi import APIRouter, HTTPException
-
+from globals import _backtest_state
 from ingestion.simulator import simulator
 from models.ensemble import ensemble
+from utils.background import spawn
 from utils.logger import api_log
-from globals import _backtest_state
 
 router = APIRouter()
 
@@ -79,8 +80,7 @@ async def run_backtest(request: dict):
 
                 # Compute ROC/AUC
                 if scores and len(set(labels)) > 1:
-                    from sklearn.metrics import roc_auc_score, roc_curve, precision_score, recall_score
-                    thresholds_eval = np.linspace(0, 1, 50)
+                    from sklearn.metrics import precision_score, recall_score, roc_auc_score, roc_curve
                     y_true = np.array(labels)
                     y_scores = np.array(scores)
 
@@ -131,7 +131,7 @@ async def run_backtest(request: dict):
         finally:
             _backtest_state["running"] = False
 
-    asyncio.create_task(_execute_backtest())
+    spawn(_execute_backtest())
     return {"ok": True, "status": {"running": True, "progress": 0}}
 
 @router.get("/api/backtest/status")

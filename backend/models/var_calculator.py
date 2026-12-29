@@ -8,16 +8,16 @@ Implements three VaR methodologies:
 
 Also computes CVaR (Expected Shortfall) for tail risk quantification.
 """
+from collections import deque
+
 import numpy as np
 from scipy import stats
-from collections import deque
-from typing import Dict, Optional
 
 
 class VaRCalculator:
     """
     Portfolio Value-at-Risk engine with rolling window.
-    
+
     Updates each tick with new returns, maintains a rolling window,
     and computes VaR/CVaR at configurable confidence levels.
     """
@@ -26,16 +26,16 @@ class VaRCalculator:
         self.window_size = window_size
         self.confidence = confidence
         self._returns_history: deque = deque(maxlen=window_size)
-        self._asset_returns: Dict[str, deque] = {}
+        self._asset_returns: dict[str, deque] = {}
         self._portfolio_value = 1_000_000  # $1M notional
 
-    def update(self, assets: Dict) -> Dict:
+    def update(self, assets: dict) -> dict:
         """
         Update with latest asset data and compute VaR metrics.
-        
+
         Args:
             assets: Dict of ticker -> {price, pct_change, ...}
-            
+
         Returns:
             VaR metrics dict
         """
@@ -63,7 +63,7 @@ class VaRCalculator:
         arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
         return self._compute_var(arr)
 
-    def _compute_var(self, returns: np.ndarray) -> Dict:
+    def _compute_var(self, returns: np.ndarray) -> dict:
         """Compute VaR using three methods + CVaR."""
         alpha = 1 - self.confidence  # e.g., 0.01 for 99%
 
@@ -134,7 +134,7 @@ class VaRCalculator:
             "asset_var": asset_var,
         }
 
-    def _empty_result(self) -> Dict:
+    def _empty_result(self) -> dict:
         return {
             "historical_var": 0,
             "parametric_var": 0,

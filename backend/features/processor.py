@@ -5,9 +5,9 @@ Streaming-safe feature engineering: log returns, rolling volatility,
 moving averages, and correlation matrix. All functions handle missing
 data gracefully.
 """
-import numpy as np
 from collections import deque
-from typing import Dict, List, Optional
+
+import numpy as np
 
 
 class FeatureProcessor:
@@ -15,15 +15,15 @@ class FeatureProcessor:
 
     def __init__(self, window: int = 60):
         self.window = window
-        self._return_buffers: Dict[str, deque] = {}
-        self._price_buffers: Dict[str, deque] = {}
+        self._return_buffers: dict[str, deque] = {}
+        self._price_buffers: dict[str, deque] = {}
 
     def _ensure_buffer(self, ticker: str):
         if ticker not in self._return_buffers:
             self._return_buffers[ticker] = deque(maxlen=self.window)
             self._price_buffers[ticker] = deque(maxlen=self.window * 2)
 
-    def update(self, assets: dict) -> Dict[str, dict]:
+    def update(self, assets: dict) -> dict[str, dict]:
         """
         Process one tick of asset data, computing features for each asset.
 
@@ -63,7 +63,7 @@ class FeatureProcessor:
         return results
 
     @staticmethod
-    def compute_log_returns(prices: List[float]) -> np.ndarray:
+    def compute_log_returns(prices: list[float]) -> np.ndarray:
         """Compute log returns from price series. Handles NaN via forward-fill."""
         prices = np.array(prices, dtype=np.float64)
         prices = np.where(prices <= 0, np.nan, prices)
@@ -104,7 +104,7 @@ class FeatureProcessor:
         drawdown = (peak - prices) / np.where(peak > 0, peak, 1.0)
         return float(np.max(drawdown))
 
-    def compute_correlation_matrix(self, tickers: List[str] = None) -> np.ndarray:
+    def compute_correlation_matrix(self, tickers: list[str] | None = None) -> np.ndarray:
         """Compute correlation matrix from return buffers."""
         if tickers is None:
             tickers = list(self._return_buffers.keys())

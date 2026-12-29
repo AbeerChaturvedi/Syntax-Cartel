@@ -54,7 +54,7 @@ def warmed_ensemble():
             tick = simulator.generate_tick()
             await ensemble.process_tick(tick)
 
-    asyncio.get_event_loop().run_until_complete(_warmup())
+    asyncio.run(_warmup())
     return ensemble
 
 

@@ -1,13 +1,14 @@
-import time
-import json
 import asyncio
-import urllib.request
+import json
 import ssl
-from datetime import datetime, timezone
+import time
+import urllib.request
+from datetime import UTC, datetime
+
 from fastapi import APIRouter
+from globals import _news_cache
 from utils.config import ALPHAVANTAGE_API_KEY, FINNHUB_API_KEY, NEWSDATA_API_KEY
 from utils.logger import api_log
-from globals import _news_cache
 
 router = APIRouter()
 
@@ -18,7 +19,7 @@ def _fetch_from_alphavantage(api_key: str) -> list:
     req = urllib.request.Request(url, headers={"User-Agent": "Velure/3.0"})
     with urllib.request.urlopen(req, timeout=8, context=ctx) as resp:
         data = json.loads(resp.read().decode())
-    
+
     feed = data.get("feed", [])
     if not feed:
         return []
@@ -47,14 +48,14 @@ def _fetch_from_finnhub(api_key: str) -> list:
     req = urllib.request.Request(url, headers={"User-Agent": "Velure/3.0"})
     with urllib.request.urlopen(req, timeout=8, context=ctx) as resp:
         data = json.loads(resp.read().decode())
-    
+
     if not isinstance(data, list):
         return []
 
     articles = []
     for item in data[:15]:
         ts = item.get("datetime", 0)
-        pub_date = datetime.fromtimestamp(ts, tz=timezone.utc).isoformat() if ts else ""
+        pub_date = datetime.fromtimestamp(ts, tz=UTC).isoformat() if ts else ""
         articles.append({
             "title": item.get("headline", ""),
             "link": item.get("url", ""),
@@ -70,7 +71,7 @@ def _fetch_from_newsdata(api_key: str) -> list:
     req = urllib.request.Request(url, headers={"User-Agent": "Velure/3.0"})
     with urllib.request.urlopen(req, timeout=8, context=ctx) as resp:
         data = json.loads(resp.read().decode())
-    
+
     results = data.get("results", [])
     articles = []
     for art in results:
@@ -126,16 +127,16 @@ async def get_market_news():
             _news_cache["data"] = articles
             _news_cache["timestamp"] = now
             return {"status": "ok", "cached": False, "articles": articles}
-        
+
         # If cache exists from earlier, return that
         if _news_cache["data"]:
             return {"status": "ok", "cached": True, "articles": _news_cache["data"]}
 
         # Ultimate fallback for offline / disconnected environments
         fallback_articles = [
-            {"title": "Global Markets Rally Ahead of Central Bank Policy Decision", "link": "https://www.ft.com/markets", "source": "Financial Times", "pubDate": datetime.now(timezone.utc).isoformat()},
-            {"title": "Tech Sector Leads S&P 500 Higher Amid Semiconductor Demand", "link": "https://www.bloomberg.com/markets", "source": "Bloomberg", "pubDate": datetime.now(timezone.utc).isoformat()},
-            {"title": "Treasury Yields Stabilize as Inflation Pressures Subside", "link": "https://www.reuters.com/markets", "source": "Reuters", "pubDate": datetime.now(timezone.utc).isoformat()},
+            {"title": "Global Markets Rally Ahead of Central Bank Policy Decision", "link": "https://www.ft.com/markets", "source": "Financial Times", "pubDate": datetime.now(UTC).isoformat()},
+            {"title": "Tech Sector Leads S&P 500 Higher Amid Semiconductor Demand", "link": "https://www.bloomberg.com/markets", "source": "Bloomberg", "pubDate": datetime.now(UTC).isoformat()},
+            {"title": "Treasury Yields Stabilize as Inflation Pressures Subside", "link": "https://www.reuters.com/markets", "source": "Reuters", "pubDate": datetime.now(UTC).isoformat()},
         ]
         return {"status": "ok", "cached": False, "articles": fallback_articles}
     except Exception as e:

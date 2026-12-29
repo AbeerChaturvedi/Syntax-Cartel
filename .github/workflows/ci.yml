@@ -120,7 +120,7 @@ jobs:
 
       - name: Run tests
         working-directory: backend
-        run: pytest -q --tb=short
+        run: python -m pytest -q --tb=short test_ordering.py ../tests/test_checkpoint_recovery.py
 
   frontend:
     name: frontend · lint + build

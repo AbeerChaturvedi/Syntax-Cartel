@@ -22,11 +22,9 @@ Design:
     · Every delivery attempt is logged.  Failures do not raise.
 """
 import asyncio
-import json
 import smtplib
 import time
 from email.message import EmailMessage
-from typing import Dict, List, Optional
 
 try:
     import aiohttp
@@ -34,21 +32,20 @@ except Exception:
     aiohttp = None  # Python 3.14 SSL PermissionError — webhook sinks unavailable
 
 from utils.config import (
-    ALERT_SLACK_WEBHOOK,
+    ALERT_DEDUP_WINDOW_SEC,
     ALERT_DISCORD_WEBHOOK,
-    ALERT_PAGERDUTY_KEY,
-    ALERT_GENERIC_WEBHOOK,
+    ALERT_EMAIL_FROM,
     ALERT_EMAIL_SMTP_HOST,
+    ALERT_EMAIL_SMTP_PASSWORD,
     ALERT_EMAIL_SMTP_PORT,
     ALERT_EMAIL_SMTP_USER,
-    ALERT_EMAIL_SMTP_PASSWORD,
-    ALERT_EMAIL_FROM,
     ALERT_EMAIL_TO,
-    ALERT_DEDUP_WINDOW_SEC,
+    ALERT_GENERIC_WEBHOOK,
     ALERT_MIN_SEVERITY,
+    ALERT_PAGERDUTY_KEY,
+    ALERT_SLACK_WEBHOOK,
 )
 from utils.logger import api_log
-
 
 _SEVERITY_RANK = {
     "NORMAL":   0,
@@ -63,11 +60,11 @@ class AlertDispatcher:
     """Fans alerts out to configured sinks with dedup + severity routing."""
 
     def __init__(self):
-        self._dedup_store: Dict[str, float] = {}
+        self._dedup_store: dict[str, float] = {}
         self._min_rank = _SEVERITY_RANK.get(ALERT_MIN_SEVERITY, 3)
         self._delivery_count = 0
         self._failure_count = 0
-        self._last_error: Optional[str] = None
+        self._last_error: str | None = None
         # Optional audit hook — wired by main.py to write to audit_log.
         # Async callable: (alert: dict, dispatch_result: dict) -> None
         self._audit_sink = None
@@ -77,7 +74,7 @@ class AlertDispatcher:
         self._audit_sink = sink
 
     # ── public entrypoint ──────────────────────────────────────────
-    async def dispatch(self, alert: dict) -> Dict:
+    async def dispatch(self, alert: dict) -> dict:
         """Send an alert through all configured sinks."""
         severity = (alert.get("severity") or "NORMAL").upper()
         rank = _SEVERITY_RANK.get(severity, 0)
@@ -89,7 +86,7 @@ class AlertDispatcher:
             return {"delivered": False, "reason": "deduplicated"}
         self._dedup_store[key] = time.time()
 
-        results: Dict[str, Dict] = {}
+        results: dict[str, dict] = {}
         tasks = []
         if ALERT_SLACK_WEBHOOK:
             tasks.append(("slack", self._send_slack(alert)))
@@ -106,7 +103,7 @@ class AlertDispatcher:
             return {"delivered": False, "reason": "no sinks configured"}
 
         coro_results = await asyncio.gather(*(t[1] for t in tasks), return_exceptions=True)
-        for (name, _), res in zip(tasks, coro_results):
+        for (name, _), res in zip(tasks, coro_results, strict=True):
             if isinstance(res, Exception):
                 results[name] = {"ok": False, "error": str(res)}
                 self._failure_count += 1
@@ -130,7 +127,7 @@ class AlertDispatcher:
 
         return outcome
 
-    def status(self) -> Dict:
+    def status(self) -> dict:
         return {
             "delivery_count": self._delivery_count,
             "failure_count": self._failure_count,
@@ -146,7 +143,7 @@ class AlertDispatcher:
             "dedup_window_sec": ALERT_DEDUP_WINDOW_SEC,
         }
 
-    async def test_alert(self, severity: str = "HIGH") -> Dict:
+    async def test_alert(self, severity: str = "HIGH") -> dict:
         """Send a synthetic alert through all sinks for verification."""
         self._dedup_store.clear()  # bypass dedup for tests
         return await self.dispatch({
@@ -179,7 +176,7 @@ class AlertDispatcher:
         return f"[{sev}] {atype} — score={score} @ {ts}\n{msg}"
 
     # Slack — Incoming Webhook
-    async def _send_slack(self, alert: dict) -> Dict:
+    async def _send_slack(self, alert: dict) -> dict:
         text = self._format_text(alert)
         color = "#ef4444" if alert.get("severity") == "CRITICAL" else "#f97316"
         payload = {
@@ -197,7 +194,7 @@ class AlertDispatcher:
         return await self._post_json(ALERT_SLACK_WEBHOOK, payload)
 
     # Discord — webhook JSON
-    async def _send_discord(self, alert: dict) -> Dict:
+    async def _send_discord(self, alert: dict) -> dict:
         payload = {
             "username": "Velure Crisis Monitor",
             "embeds": [{
@@ -211,7 +208,7 @@ class AlertDispatcher:
         return await self._post_json(ALERT_DISCORD_WEBHOOK, payload)
 
     # PagerDuty Events v2
-    async def _send_pagerduty(self, alert: dict) -> Dict:
+    async def _send_pagerduty(self, alert: dict) -> dict:
         payload = {
             "routing_key": ALERT_PAGERDUTY_KEY,
             "event_action": "trigger",
@@ -226,11 +223,11 @@ class AlertDispatcher:
         return await self._post_json("https://events.pagerduty.com/v2/enqueue", payload)
 
     # Generic webhook
-    async def _send_generic_webhook(self, alert: dict) -> Dict:
+    async def _send_generic_webhook(self, alert: dict) -> dict:
         return await self._post_json(ALERT_GENERIC_WEBHOOK, alert)
 
     # Email via SMTP (sync smtplib, run off-loop)
-    async def _send_email(self, alert: dict) -> Dict:
+    async def _send_email(self, alert: dict) -> dict:
         def _send_sync():
             msg = EmailMessage()
             msg["From"] = ALERT_EMAIL_FROM or ALERT_EMAIL_SMTP_USER
@@ -250,28 +247,30 @@ class AlertDispatcher:
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
-    async def _post_json(self, url: str, payload: dict) -> Dict:
+    async def _post_json(self, url: str, payload: dict) -> dict:
         """POST JSON to a webhook URL. Uses aiohttp when available,
         falls back to synchronous urllib in a thread otherwise."""
         if aiohttp is not None:
             try:
                 timeout = aiohttp.ClientTimeout(total=5)
-                async with aiohttp.ClientSession(timeout=timeout) as sess:
-                    async with sess.post(url, json=payload) as resp:
-                        body_preview = (await resp.text())[:200]
-                        return {
-                            "ok": 200 <= resp.status < 300,
-                            "status": resp.status,
-                            "body_preview": body_preview,
-                        }
+                async with (
+                    aiohttp.ClientSession(timeout=timeout) as sess,
+                    sess.post(url, json=payload) as resp,
+                ):
+                    body_preview = (await resp.text())[:200]
+                    return {
+                        "ok": 200 <= resp.status < 300,
+                        "status": resp.status,
+                        "body_preview": body_preview,
+                    }
             except Exception as e:
                 return {"ok": False, "error": str(e)}
         else:
             # urllib fallback — runs in thread to stay non-blocking
             def _sync_post():
-                import urllib.request as _urllib
-                import ssl as _ssl
                 import json as _json
+                import ssl as _ssl
+                import urllib.request as _urllib
                 data = _json.dumps(payload).encode("utf-8")
                 req = _urllib.Request(
                     url, data=data,

@@ -1,10 +1,11 @@
 import asyncio
-from fastapi import APIRouter, HTTPException
 
+from fastapi import APIRouter, HTTPException
+from globals import _replay_state
 from ingestion.simulator import simulator
 from models.ensemble import ensemble
+from utils.background import spawn
 from utils.logger import api_log
-from globals import _replay_state
 
 router = APIRouter()
 
@@ -25,7 +26,7 @@ async def start_replay(request: dict):
     d0 = datetime.strptime(start_date, "%Y-%m-%d")
     d1 = datetime.strptime(end_date, "%Y-%m-%d")
     n_days = max(1, (d1 - d0).days)
-    total_frames = n_days * 390 * 4  # 4Hz × 390 min/day
+    total_frames = n_days * 390 * 4  # 4Hz x 390 min/day
     delay = max(0.001, 0.25 / speed_mult)
 
     _replay_state["running"] = True
@@ -69,7 +70,7 @@ async def start_replay(request: dict):
         finally:
             _replay_state["running"] = False
 
-    asyncio.create_task(_run_replay())
+    spawn(_run_replay())
     return {"ok": True, "status": _replay_state}
 
 @router.get("/api/replay/status")
