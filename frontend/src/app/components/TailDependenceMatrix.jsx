@@ -17,19 +17,20 @@ function tailToColor(v) {
 }
 
 export default function TailDependenceMatrix({ copula }) {
-  const [snap, setSnap] = useState(copula || null);
+  const [fallback, setSnap] = useState(null);
+  const snap = copula ?? fallback;
 
   useEffect(() => {
-    if (copula) {
-      setSnap(copula);
-      return;
-    }
+    if (copula) return;
     let live = true;
     const fetchOnce = async () => {
       try {
         const base = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
         const r = await fetch(`${base}/api/copula`);
-        if (r.ok && live) setSnap(await r.json());
+        if (r.ok) {
+          const result = await r.json();
+          if (live) setSnap(result);
+        }
       } catch { /* silent */ }
     };
     fetchOnce();

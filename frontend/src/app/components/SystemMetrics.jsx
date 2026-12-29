@@ -53,9 +53,9 @@ export default function SystemMetrics() {
   }, []);
 
   useEffect(() => {
-    fetchMetrics();
+    const initial = setTimeout(fetchMetrics, 0);
     const interval = setInterval(fetchMetrics, 3000);
-    return () => clearInterval(interval);
+    return () => { clearTimeout(initial); clearInterval(interval); };
   }, [fetchMetrics]);
 
   if (!metrics) return null;

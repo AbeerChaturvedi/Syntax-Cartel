@@ -5,7 +5,7 @@
  */
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useWebSocket } from '@/lib/useWebSocket';
 import {
@@ -70,32 +70,27 @@ const AGENTS = [
 ];
 
 /* ── Theme Toggle Hook ───────────────────────────────── */
+function subscribeTheme(update) {
+  window.addEventListener('storage', update);
+  window.addEventListener('velure-theme', update);
+  return () => {
+    window.removeEventListener('storage', update);
+    window.removeEventListener('velure-theme', update);
+  };
+}
+
+function readTheme() {
+  return localStorage.getItem('velure-theme') === 'dark';
+}
+
 function useTheme() {
-  const [dark, setDark] = useState(false);
-
+  const dark = useSyncExternalStore(subscribeTheme, readTheme, () => false);
   useEffect(() => {
-    const stored = localStorage.getItem('velure-theme');
-    if (stored === 'dark') {
-      setDark(true);
-      document.documentElement.classList.add('dark');
-    } else {
-      setDark(false);
-      document.documentElement.classList.remove('dark');
-    }
-  }, []);
-
+    document.documentElement.classList.toggle('dark', dark);
+  }, [dark]);
   const toggle = useCallback(() => {
-    setDark((prev) => {
-      const next = !prev;
-      if (next) {
-        document.documentElement.classList.add('dark');
-        localStorage.setItem('velure-theme', 'dark');
-      } else {
-        document.documentElement.classList.remove('dark');
-        localStorage.setItem('velure-theme', 'light');
-      }
-      return next;
-    });
+    localStorage.setItem('velure-theme', readTheme() ? 'light' : 'dark');
+    window.dispatchEvent(new Event('velure-theme'));
   }, []);
 
   return { dark, toggle };
@@ -168,19 +163,18 @@ function useActivityFeed(dashboardData, isConnected) {
     tickMilestone.current = milestone;
 
     if (dashboardData.alert) {
-      const existing = activities.find(a => a.text?.includes(dashboardData.alert.message?.slice(0, 30)));
-      if (!existing) {
-        newItems.push({
-          id: Date.now() + '-alert',
-          text: dashboardData.alert.message || 'Alert triggered',
-          time: now,
-          type: 'danger',
-        });
-      }
+      newItems.push({
+        id: Date.now() + '-alert',
+        text: dashboardData.alert.message || 'Alert triggered',
+        time: now,
+        type: 'danger',
+      });
     }
-
-    if (newItems.length > 0) {
-      setActivities(prev => [...newItems, ...prev].slice(0, 10));
+    if (newItems.length) {
+      queueMicrotask(() => setActivities(prev => [
+        ...newItems.filter(item => !item.id.endsWith('-alert') ||
+          !prev.some(old => old.text === item.text)), ...prev,
+      ].slice(0, 10)));
     }
   }, [dashboardData]);
 
@@ -189,12 +183,13 @@ function useActivityFeed(dashboardData, isConnected) {
       hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
     });
     if (isConnected) {
-      setActivities(prev => [{
-        id: Date.now() + '-conn',
+      const id = Date.now() + "-conn";
+      queueMicrotask(() => setActivities(prev => [{
+        id,
         text: 'WebSocket connected',
         time: now,
         type: 'info',
-      }, ...prev].slice(0, 10));
+      }, ...prev].slice(0, 10)));
     }
   }, [isConnected]);
 

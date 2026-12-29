@@ -127,6 +127,13 @@ export default function BacktestView() {
     return () => { live = false; };
   }, []);
 
+  const fetchResults = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/backtest/results`);
+      if (res.ok) setResults(await res.json());
+    } catch { /* silent */ }
+  }, []);
+
   // Poll status while running
   useEffect(() => {
     if (!status?.running) return;
@@ -144,14 +151,7 @@ export default function BacktestView() {
       } catch { /* silent */ }
     }, 2000);
     return () => clearInterval(t);
-  }, [status?.running]);
-
-  const fetchResults = useCallback(async () => {
-    try {
-      const res = await fetch(`${API_URL}/api/backtest/results`);
-      if (res.ok) setResults(await res.json());
-    } catch { /* silent */ }
-  }, []);
+  }, [status?.running, fetchResults]);
 
   const runBacktest = useCallback(async () => {
     setLoading(true);
