@@ -549,3 +549,7 @@ The benchmark sends 10,000 synthetic ticks in each of three trials. Each include
 The tracker is process-local. Restarting resets its watermarks. Use trusted producer clocks. A future timestamp can prematurely advance the global boundary. A failed publish after snapshot advancement is not retried by the tracker. Replay generates synthetic intraday paths with a fixed random seed and an unperturbed final closing price. Neither generated prices nor model scores establish real-world predictive accuracy.
 
 The original team implementation remains the foundation. The ordering guard, regression tests, benchmark and lint repairs in this branch were AI-assisted. See the commit history for contributor attribution.
+
+### Check a running simulator
+
+After the local backend, seeded PostgreSQL and Redis are running, open another terminal with the backend dependencies and the same database environment. From backend run `python smoke_feed.py`. This opt-in check targets the local simulator at 127.0.0.1:8000 with no API key. It waits for the service dependencies, verifies two dashboard messages in increasing time order, checks a finite combined anomaly score and looks up the second timestamp in PostgreSQL. CI performs the same check on disposable services. The model uses synthetic inputs in this mode. Missing credit metrics are stored as SQL NULL and the degraded flag follows the incoming tick.

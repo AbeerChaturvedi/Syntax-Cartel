@@ -115,11 +115,22 @@ jobs:
         run: |
           PGPASSWORD=velure_hackathon_2026 psql \
             -h localhost -U velure -d velure -v ON_ERROR_STOP=1 \
-            -f backend/db/schema.sql
+            -f backend/db/schema.sql -f backend/db/seed.sql -f backend/db/migrations/04_audit.sql -f backend/db/migrations/05_dim_source_unique.sql
 
       - name: Run tests
         working-directory: backend
         run: python -m pytest -q --tb=short test_ordering.py test_replay.py ../tests/test_checkpoint_recovery.py
+
+      - name: Verify simulator through WebSocket and PostgreSQL
+        working-directory: backend
+        timeout-minutes: 3
+        env:
+          MODEL_CHECKPOINT_DIR: ${{ runner.temp }}/velure-smoke
+        run: |
+          python -m uvicorn main:app --host 127.0.0.1 --port 8000 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          python smoke_feed.py
 
   frontend:
     name: frontend · lint + build

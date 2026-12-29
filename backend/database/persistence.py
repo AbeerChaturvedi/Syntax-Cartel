@@ -97,6 +97,7 @@ async def persist_scores(result: dict, tick_data: dict):
                 tick_source = tick_data.get("source", "simulator")
                 source_id = _resolve_source_id(tick_source)
 
+                credit = {entry["ticker"]: entry for entry in result.get("merton", [])}
                 rows = []
                 for ticker, adata in assets.items():
                     asset_id = g._asset_id_cache.get(ticker)
@@ -119,7 +120,9 @@ async def persist_scores(result: dict, tick_data: dict):
                         scores.get("lstm_autoencoder", 0),
                         scores.get("combined_anomaly", 0),
                         scores.get("ciss", 0),
-                        0, 0, False,
+                        credit.get(ticker, {}).get("distance_to_default"),
+                        credit.get(ticker, {}).get("prob_default"),
+                        bool(tick_data.get("is_degraded", False)),
                     ))
 
                 if rows:
