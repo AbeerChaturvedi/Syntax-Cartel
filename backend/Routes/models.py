@@ -75,6 +75,6 @@ async def get_var_metrics():
 
 @router.get("/api/copula")
 async def get_copula_snapshot():
-    """t-Copula tail-dependence snapshot: ρ matrix, λ_L matrix, ν, hot pair."""
+    """t-Copula tail-dependence snapshot: rho matrix, λ_L matrix, nu, hot pair."""
     from models.copula_model import copula_model
     return copula_model.get_snapshot()

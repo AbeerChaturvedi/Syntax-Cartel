@@ -3,13 +3,13 @@ Market Data Simulator for Project Velure.
 Generates realistic synthetic financial data streams for demo purposes.
 Simulates normal market conditions AND crisis events with configurable parameters.
 """
-import numpy as np
-import asyncio
-import json
 import time
-from datetime import datetime, timezone
-from typing import Dict, List, Optional
 from collections import deque
+from datetime import UTC, datetime
+from typing import ClassVar
+
+import numpy as np
+from utils.correlation import row_correlation
 
 
 class MarketSimulator:
@@ -18,7 +18,7 @@ class MarketSimulator:
     Can inject crisis events that spike correlations and volatility.
     """
 
-    ASSETS = {
+    ASSETS: ClassVar = {
         "SPY":    {"base": 542.0,  "vol": 0.012, "class": "EQUITY"},
         "QQQ":    {"base": 470.0,  "vol": 0.015, "class": "EQUITY"},
         "DIA":    {"base": 398.0,  "vol": 0.010, "class": "EQUITY"},
@@ -43,7 +43,7 @@ class MarketSimulator:
         self.crisis_start_time = None
         self.tick_count = 0
         self._correlation_matrix = self._build_normal_correlation()
-        self._history: Dict[str, deque] = {k: deque([v["base"]], maxlen=300) for k, v in self.ASSETS.items()}
+        self._history: dict[str, deque] = {k: deque([v["base"]], maxlen=300) for k, v in self.ASSETS.items()}
 
     def _build_normal_correlation(self) -> np.ndarray:
         """Build a realistic cross-asset correlation matrix for normal conditions."""
@@ -86,10 +86,10 @@ class MarketSimulator:
         self.crisis_intensity = 0.0
         self.crisis_start_time = None
 
-    def generate_tick(self) -> Dict:
+    def generate_tick(self) -> dict:
         """Generate one tick of correlated market data."""
         self.tick_count += 1
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         epoch_ms = int(now.timestamp() * 1000)
         tickers = list(self.ASSETS.keys())
         n = len(tickers)
@@ -105,7 +105,7 @@ class MarketSimulator:
             crisis_corr = np.full((n, n), 0.85 * self.crisis_intensity)
             np.fill_diagonal(crisis_corr, 1.0)
             corr = crisis_corr
-            
+
             # Add directional bias (everything crashes)
             drift = -0.003 * self.crisis_intensity
         else:
@@ -176,9 +176,9 @@ class MarketSimulator:
                 r = np.diff(np.log(list(self._history[t])[-31:]))
                 returns_matrix.append(r)
             returns_matrix = np.array(returns_matrix)
-            actual_corr = np.corrcoef(returns_matrix)
+            actual_corr = row_correlation(returns_matrix)
             actual_corr = np.nan_to_num(actual_corr, nan=0.0)
-            
+
             # Average absolute correlation as contagion proxy
             upper_tri = actual_corr[np.triu_indices_from(actual_corr, k=1)]
             tick_data["avg_correlation"] = round(float(np.mean(np.abs(upper_tri))), 4)
@@ -197,13 +197,13 @@ class MarketSimulator:
             if len(hist) < 10:
                 features.extend([0, 0, 0, 0])
                 continue
-            
+
             returns = np.diff(np.log(list(hist)[-60:]))
             features.append(float(returns[-1]) if len(returns) > 0 else 0)  # Latest return
             features.append(float(np.std(returns)) if len(returns) > 1 else 0)  # Vol
             features.append(float(np.mean(returns)) if len(returns) > 0 else 0)  # Mean return
             features.append(float(np.max(np.abs(returns))) if len(returns) > 0 else 0)  # Max |return|
-        
+
         return np.array(features, dtype=np.float32)
 
 

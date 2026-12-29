@@ -26,15 +26,15 @@ Usage:
 """
 
 import asyncio
+import contextlib
 import json
 import time
-from typing import Dict, Optional
 
 from utils.logger import ingestion_log as log
 
 try:
-    import urllib.request
     import ssl as _ssl_mod
+    import urllib.request
     _HAS_URLLIB = True
 except ImportError:
     _HAS_URLLIB = False
@@ -76,7 +76,7 @@ class TwelveDataConnector:
         self._api_key: str = ""
         self._poll_interval: float = 120.0
         self._running: bool = False
-        self._task: Optional[asyncio.Task] = None
+        self._task: asyncio.Task | None = None
         self._poll_count: int = 0
         self._error_count: int = 0
         self._last_poll_ts: float = 0.0
@@ -84,10 +84,10 @@ class TwelveDataConnector:
 
         # Shared price cache — read by FinnhubConnector._build_tick()
         # Format: {"EURUSD": {"price": 1.0923, "pct_change": 0.012, ...}}
-        self.latest_prices: Dict[str, dict] = {}
+        self.latest_prices: dict[str, dict] = {}
 
         # Per-symbol price history for pct_change computation
-        self._price_history: Dict[str, list] = {k: [] for k in _TD_SYMBOLS}
+        self._price_history: dict[str, list] = {k: [] for k in _TD_SYMBOLS}
 
     def configure(self, api_key: str, poll_interval: float = 120.0):
         """Set API key and poll interval before calling start()."""
@@ -113,10 +113,8 @@ class TwelveDataConnector:
         self._running = False
         if self._task and not self._task.done():
             self._task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await self._task
-            except asyncio.CancelledError:
-                pass
         log.info("Twelve Data connector stopped")
 
     # ── internals ─────────────────────────────────────────────────────

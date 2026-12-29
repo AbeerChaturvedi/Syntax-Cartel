@@ -8,17 +8,16 @@ and computes:
     · Portfolio CVaR
     · Component VaR per position (contribution to total risk)
     · Marginal VaR per position
-    · Diversification benefit (sum(individual VaR) − portfolio VaR)
+    · Diversification benefit (sum(individual VaR) - portfolio VaR)
 
 Inputs draw from the live simulator / replay price history, so results
 reflect current market state.  For an institutional use case, weights
 would come from a real portfolio holdings feed.
 """
-import numpy as np
-from scipy import stats
-from typing import Dict, List
 
+import numpy as np
 from ingestion.simulator import simulator
+from scipy import stats
 
 
 class PortfolioRisk:
@@ -30,7 +29,7 @@ class PortfolioRisk:
     def __init__(self, window: int = 500):
         self.window = window
 
-    def compute(self, weights: Dict[str, float], notional: float = 1_000_000.0, confidence: float = 0.99) -> Dict:
+    def compute(self, weights: dict[str, float], notional: float = 1_000_000.0, confidence: float = 0.99) -> dict:
         """Compute portfolio VaR on user-supplied weights."""
         # Normalise weights so they sum to 1 (long-only, no shorts)
         cleaned = self._clean_weights(weights)
@@ -71,11 +70,11 @@ class PortfolioRisk:
         # Component VaR — Euler allocation via Cov * w
         cov = np.cov(returns_matrix, rowvar=False)
         port_var_gaussian = float(np.sqrt(max(w @ cov @ w, 1e-20)))
-        # marginal: dσp/dw_i = (Σw)_i / σp
+        # marginal: dsigmap/dw_i = (Σw)_i / sigmap
         marginal = cov @ w / port_var_gaussian
-        component_var = w * marginal  # contribution to σp (sums to σp)
+        component_var = w * marginal  # contribution to sigmap (sums to sigmap)
         # Scale to dollar VaR at given confidence using Euler allocation:
-        # component_dollar_i = (w_i * (Σw)_i / σp) * portfolio_dollar_VaR
+        # component_dollar_i = (w_i * (Σw)_i / sigmap) * portfolio_dollar_VaR
         component_dollar = (component_var / port_var_gaussian) * param_var * notional if port_var_gaussian > 0 else component_var * notional
 
         # Individual-asset VaR
@@ -121,8 +120,8 @@ class PortfolioRisk:
         }
 
     # ── internals ──────────────────────────────────────────────────
-    def _clean_weights(self, weights: Dict[str, float]) -> Dict[str, float]:
-        out: Dict[str, float] = {}
+    def _clean_weights(self, weights: dict[str, float]) -> dict[str, float]:
+        out: dict[str, float] = {}
         for t, w in (weights or {}).items():
             t = str(t).upper()
             if t not in simulator.ASSETS:
@@ -141,7 +140,7 @@ class PortfolioRisk:
             out[t] = out[t] / total
         return out
 
-    def _pull_returns(self, tickers: List[str]) -> np.ndarray:
+    def _pull_returns(self, tickers: list[str]) -> np.ndarray:
         cols = []
         for t in tickers:
             hist = simulator._history.get(t, [])

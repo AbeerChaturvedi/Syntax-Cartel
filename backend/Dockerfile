@@ -22,7 +22,7 @@ COPY requirements.txt .
 # We install into /install so the runtime stage can copy a clean tree.
 RUN pip install --prefix=/install --no-cache-dir \
         torch==2.4.0 --index-url https://download.pytorch.org/whl/cpu && \
-    pip install --prefix=/install --no-cache-dir -r requirements.txt
+    PYTHONPATH=/install/lib/python3.11/site-packages pip install --prefix=/install --no-cache-dir -r requirements.txt
 
 
 # ─── Stage 2: runtime — slim image, non-root, signal-aware ─────────────

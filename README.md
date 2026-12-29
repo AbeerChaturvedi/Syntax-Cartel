@@ -519,3 +519,37 @@ Third-party data feeds (Finnhub, Polygon, Twelve Data) are subject to their resp
 *Velure makes sure we do.*
 
 </div>
+
+## Verify stream ordering without infrastructure
+
+From the repository root, run these commands with Python 3.11 or 3.12.
+
+```powershell
+Push-Location backend
+python -m unittest test_ordering -v
+python benchmark_ordering.py
+Pop-Location
+```
+
+The tracker handles two separate decisions. The global watermark marks an event late when its integer timestamp is below the maximum observed time minus the configured allowance. A source snapshot advances only for an on-time event strictly newer than that source's previous snapshot. Ties keep the first observation. For example, 1000 followed by 900 with a 300 ms allowance leaves 1000 stored. An older event cannot refresh the staleness clock. Both publication paths in pipeline/tasks.py check the advancement flag. Producers must supply valid nonnegative epoch milliseconds. Ticks assembled in the same millisecond can be coalesced. The tracker cannot distinguish a legitimate same-time correction without a sequence or revision identifier.
+
+```mermaid
+flowchart TD
+  A[Assembled tick] --> B{Valid timestamp}
+  B -->|No| C[Reject]
+  B -->|Yes| D{Within global allowance}
+  D -->|No| E[Count late arrival]
+  D -->|Yes| F{Newer for source}
+  F -->|No| G[Keep snapshot]
+  F -->|Yes| H[Copy snapshot and publish]
+```
+
+The benchmark sends 10,000 synthetic ticks in each of three trials. Each includes 1,000 duplicates, 1,000 in-window older events and 1,000 late events. The expected number of advancements is 7,000 per trial. On Linux and Python 3.12.16 the 95th-percentile tracker times were 6.530, 9.174 and 6.439 microseconds. This measures one function with a one-asset payload. It excludes the network, Redis, model execution, persistence and dashboard.
+
+The tracker is process-local. Restarting resets its watermarks. Use trusted producer clocks. A future timestamp can prematurely advance the global boundary. A failed publish after snapshot advancement is not retried by the tracker. Replay generates synthetic intraday paths with a fixed random seed and an unperturbed final closing price. Neither generated prices nor model scores establish real-world predictive accuracy.
+
+The original team implementation remains the foundation. The ordering guard, regression tests, benchmark and lint repairs in this branch were AI-assisted. See the commit history for contributor attribution.
+
+### Check a running simulator
+
+After the local backend, seeded PostgreSQL and Redis are running, open another terminal with the backend dependencies and the same database environment. From backend run `python smoke_feed.py`. This opt-in check targets the local simulator at 127.0.0.1:8000 with no API key. It waits for the service dependencies, verifies two dashboard messages in increasing time order, checks a finite combined anomaly score and looks up the second timestamp in PostgreSQL. CI performs the same check on disposable services. The model uses synthetic inputs in this mode. Missing credit metrics are stored as SQL NULL and the degraded flag follows the incoming tick.

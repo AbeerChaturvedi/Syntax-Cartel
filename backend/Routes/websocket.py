@@ -1,9 +1,9 @@
 import json
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
-from utils.logger import ws_log
-from utils.config import API_KEY
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from globals import manager
+from utils.config import API_KEY
+from utils.logger import ws_log
 
 router = APIRouter()
 

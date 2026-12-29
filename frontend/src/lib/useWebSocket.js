@@ -45,7 +45,8 @@ export function useWebSocket() {
     }
   }, []);
 
-  const connect = useCallback(() => {
+  const attempts = useRef(0);
+  const connect = useCallback(function connect() {
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
 
     try {
@@ -53,8 +54,9 @@ export function useWebSocket() {
       wsRef.current = ws;
 
       ws.onopen = () => {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || wsRef.current !== ws) return;
         setIsConnected(true);
+        attempts.current = 0;
         setConnectionAttempts(0);
         console.log('[Velure WS] Connected');
 
@@ -67,6 +69,7 @@ export function useWebSocket() {
       };
 
       ws.onmessage = (event) => {
+        if (!mountedRef.current || wsRef.current !== ws) return;
         try {
           const data = JSON.parse(event.data);
           if (data.type === 'pong') return;
@@ -84,19 +87,15 @@ export function useWebSocket() {
       };
 
       ws.onclose = () => {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || wsRef.current !== ws) return;
         setIsConnected(false);
         clearInterval(heartbeatRef.current);
         console.log('[Velure WS] Disconnected. Reconnecting...');
 
-        setConnectionAttempts(prev => {
-          const attempt = prev + 1;
-          // Exponential backoff with jitter: 1s, 2s, 4s, ... capped at 15s
-          const delay = Math.min(RECONNECT_BASE_MS * Math.pow(2, attempt - 1), RECONNECT_MAX_MS);
-          const jitter = delay * 0.2 * Math.random();
-          reconnectTimeoutRef.current = setTimeout(connect, delay + jitter);
-          return attempt;
-        });
+        const attempt = ++attempts.current;
+        setConnectionAttempts(attempt);
+        const delay = Math.min(RECONNECT_BASE_MS * 2 ** (attempt - 1), RECONNECT_MAX_MS);
+        reconnectTimeoutRef.current = setTimeout(connect, delay * (1 + Math.random() * 0.2));
       };
 
       ws.onerror = (err) => {
@@ -127,6 +126,8 @@ export function useWebSocket() {
       clearTimeout(reconnectTimeoutRef.current);
       if (wsRef.current) {
         wsRef.current.close();
+        wsRef.current = null;
+        bufferRef.current = null;
       }
     };
   }, [connect, flushBuffer]);

@@ -1,8 +1,9 @@
 import time
-from datetime import datetime, timezone
-from utils.logger import db_log
-from utils.circuit_breaker import db_circuit
+from datetime import UTC, datetime
+
 import globals as g
+from utils.circuit_breaker import db_circuit
+from utils.logger import db_log
 
 # Maps tick source string → dim_source source_id (populated on first DB write)
 _source_id_cache: dict = {}
@@ -70,7 +71,7 @@ async def persist_scores(result: dict, tick_data: dict):
         # Postgres TIMESTAMP column is naive — strip tz to avoid the
         # "can't subtract offset-naive and offset-aware datetimes" error
         # raised by asyncpg when the wire encoding hits the driver.
-        ts = datetime.fromtimestamp(epoch_ms / 1000, tz=timezone.utc).replace(tzinfo=None)
+        ts = datetime.fromtimestamp(epoch_ms / 1000, tz=UTC).replace(tzinfo=None)
 
         async with g._db_pool.acquire() as conn:
             # If we reached the pool successfully, the DB is alive —
@@ -96,6 +97,7 @@ async def persist_scores(result: dict, tick_data: dict):
                 tick_source = tick_data.get("source", "simulator")
                 source_id = _resolve_source_id(tick_source)
 
+                credit = {entry["ticker"]: entry for entry in result.get("merton", [])}
                 rows = []
                 for ticker, adata in assets.items():
                     asset_id = g._asset_id_cache.get(ticker)
@@ -118,12 +120,14 @@ async def persist_scores(result: dict, tick_data: dict):
                         scores.get("lstm_autoencoder", 0),
                         scores.get("combined_anomaly", 0),
                         scores.get("ciss", 0),
-                        0, 0, False,
+                        credit.get(ticker, {}).get("distance_to_default"),
+                        credit.get(ticker, {}).get("prob_default"),
+                        bool(tick_data.get("is_degraded", False)),
                     ))
 
                 if rows:
                     await conn.executemany("""
-                        INSERT INTO fact_market_metrics 
+                        INSERT INTO fact_market_metrics
                         (time_id, asset_id, source_id, price, price_change, spread_bps,
                          implied_vol, volume, anomaly_score_if, anomaly_score_lstm,
                          anomaly_score_combined, ciss_score, distance_default, prob_default, is_degraded)

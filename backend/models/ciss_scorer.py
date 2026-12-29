@@ -10,10 +10,11 @@ Redesigned for production stability with:
 
 Segments: Equities, FX, Spreads, Credit, Volatility (5 segments)
 """
-import numpy as np
 from collections import deque
-from typing import Dict
+
+import numpy as np
 from scipy.stats import rankdata
+from utils.correlation import row_correlation
 
 
 class CISSScorer:
@@ -24,7 +25,7 @@ class CISSScorer:
         self.n_segments = n_segments
 
         # Rolling windows for each market segment
-        self.segment_buffers: Dict[str, deque] = {
+        self.segment_buffers: dict[str, deque] = {
             "equities": deque(maxlen=window_size),
             "forex": deque(maxlen=window_size),
             "spreads": deque(maxlen=window_size),
@@ -118,7 +119,7 @@ class CISSScorer:
     def _calibrated_score(self, segment: str, current_value: float) -> float:
         """
         Score a segment value on [0, 1] using a reference-calibrated approach.
-        
+
         Instead of ranking against history (which drifts), we score relative to
         a predefined "calm market" reference. Values at or below the reference
         score ~0.3; values at 3x reference score ~0.7; values at 5x+ score ~0.9.
@@ -126,13 +127,13 @@ class CISSScorer:
         ref = self._calm_reference.get(segment, 0.01)
         if ref <= 0:
             return 0.0
-        
+
         # Ratio relative to calm reference
         ratio = current_value / ref
-        
+
         # Sigmoid mapping: ratio=1 → 0.3, ratio=3 → 0.7, ratio=5 → 0.9
         score = 1.0 / (1.0 + np.exp(-1.2 * (ratio - 2.5)))
-        
+
         return float(np.clip(score, 0, 1))
 
     @staticmethod
@@ -163,7 +164,7 @@ class CISSScorer:
     def _compute_spread_stress(self, assets: dict) -> float:
         """Spread stress from bid-ask spread widening (bps / 1000)."""
         stresses = []
-        for t, data in assets.items():
+        for _t, data in assets.items():
             spread = data.get("spread_bps", 0)
             stresses.append(spread / 1000)  # Very conservative normalization
         return np.mean(stresses) if stresses else 0.0
@@ -194,7 +195,6 @@ class CISSScorer:
         buffer = list(self.segment_buffers[segment])
         if not buffer:
             return 0.0
-        latest = buffer[-1]
         rank = rankdata(buffer)[-1]
         return rank / len(buffer)
 
@@ -212,7 +212,7 @@ class CISSScorer:
             for s in segments
         ])
 
-        corr = np.corrcoef(data)
+        corr = row_correlation(data)
         corr = np.nan_to_num(corr, nan=0.0)
         corr = np.clip(corr, -1, 1)
         np.fill_diagonal(corr, 1.0)

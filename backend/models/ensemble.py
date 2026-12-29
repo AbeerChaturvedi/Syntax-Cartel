@@ -2,30 +2,29 @@
 Ensemble Orchestrator — Combines all models into a unified scoring pipeline.
 Implements micro-batch inference with weighted ensemble scoring.
 """
-import numpy as np
-import asyncio
 import time
-from typing import Dict, List, Optional
 from collections import deque
 
-from models.isolation_forest import anomaly_detector_if
-from models.lstm_autoencoder import temporal_detector
-from models.ciss_scorer import ciss_scorer
-from models.merton_model import merton_model
-from models.var_calculator import var_calculator
-from models.copula_model import copula_model
+from utils.background import spawn
 from utils.config import (
-    ENSEMBLE_IF_WEIGHT,
-    ENSEMBLE_LSTM_WEIGHT,
     ENSEMBLE_CISS_WEIGHT,
     ENSEMBLE_COPULA_WEIGHT,
+    ENSEMBLE_IF_WEIGHT,
+    ENSEMBLE_LSTM_WEIGHT,
 )
+
+from models.ciss_scorer import ciss_scorer
+from models.copula_model import copula_model
+from models.isolation_forest import anomaly_detector_if
+from models.lstm_autoencoder import temporal_detector
+from models.merton_model import merton_model
+from models.var_calculator import var_calculator
 
 
 class EnsembleOrchestrator:
     """
     Orchestrates all ML models in a micro-batch pipeline.
-    
+
     Flow:
         1. Accumulate state vectors in buffer
         2. Every N ticks or T milliseconds, flush the batch
@@ -38,11 +37,11 @@ class EnsembleOrchestrator:
     def __init__(self, batch_size: int = 10, flush_interval_ms: int = 500):
         self.batch_size = batch_size
         self.flush_interval_ms = flush_interval_ms
-        self._batch_buffer: List[dict] = []
+        self._batch_buffer: list[dict] = []
         self._last_flush = time.time()
-        self._latest_scores: Dict = {}
+        self._latest_scores: dict = {}
         self._alert_history: deque = deque(maxlen=100)
-        
+
         # Ensemble weights — pulled from config so .env tuning applies
         # Normalize to sum to 1.0
         raw_total = ENSEMBLE_IF_WEIGHT + ENSEMBLE_LSTM_WEIGHT + ENSEMBLE_CISS_WEIGHT + ENSEMBLE_COPULA_WEIGHT
@@ -55,7 +54,7 @@ class EnsembleOrchestrator:
         # Lower alpha = smoother. 0.05 works well for hybrid data (two sources
         # with different cadences). Original 0.12 was too reactive.
         self._ema_alpha = 0.05
-        self._ema: Dict[str, float] = {}
+        self._ema: dict[str, float] = {}
 
         # Alert thresholds
         self.ALERT_THRESHOLDS = {
@@ -65,26 +64,26 @@ class EnsembleOrchestrator:
             "CRITICAL": 0.85,
         }
 
-    async def process_tick(self, tick_data: dict) -> Optional[Dict]:
+    async def process_tick(self, tick_data: dict) -> dict | None:
         """
         Process a single market tick.
         Buffers data and returns scores when batch is ready.
         """
         self._batch_buffer.append(tick_data)
-        
+
         now = time.time()
         elapsed_ms = (now - self._last_flush) * 1000
-        
+
         # Flush on batch size OR time interval (whichever comes first)
         if len(self._batch_buffer) >= self.batch_size or elapsed_ms >= self.flush_interval_ms:
             return await self._flush_batch()
-        
+
         return None
 
     def _smooth(self, key: str, raw: float) -> float:
         """EMA + hard rate-limiter to prevent score jumps > ±3% per tick."""
         MAX_DELTA = 0.03  # Hard cap: score can move at most ±3% per tick
-        
+
         if key not in self._ema:
             self._ema[key] = raw
         else:
@@ -96,7 +95,7 @@ class EnsembleOrchestrator:
             self._ema[key] = self._ema[key] + delta
         return self._ema[key]
 
-    async def _flush_batch(self) -> Dict:
+    async def _flush_batch(self) -> dict:
         """Process accumulated batch through all models."""
         if not self._batch_buffer:
             return self._latest_scores
@@ -193,13 +192,13 @@ class EnsembleOrchestrator:
             # Fire-and-forget: we don't want a slow webhook blocking the pipeline.
             try:
                 from utils.alerting import alert_dispatcher
-                asyncio.create_task(alert_dispatcher.dispatch(alert))
+                spawn(alert_dispatcher.dispatch(alert))
             except Exception:
                 pass
 
         # 8. Feature importance for explainability
         try:
-            from features.state_builder import TRACKED_ASSETS, FEATURE_NAMES
+            from features.state_builder import FEATURE_NAMES, TRACKED_ASSETS
             feature_names = [
                 f"{ticker} {fname}"
                 for ticker in TRACKED_ASSETS
@@ -288,7 +287,7 @@ class EnsembleOrchestrator:
 
         return self._latest_scores
 
-    def get_latest_scores(self) -> Dict:
+    def get_latest_scores(self) -> dict:
         """Return the most recent computed scores."""
         return self._latest_scores
 

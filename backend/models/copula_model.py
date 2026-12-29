@@ -8,24 +8,26 @@ when bulk linear correlation appears stable.
 Pipeline:
     1. Per-segment GARCH(1,1) to capture volatility clustering.
     2. Standardized residuals → empirical marginal CDF (rank transform).
-    3. t-copula fit: estimate ν (degrees of freedom) via profile MLE on
-       a coarse grid. Copula parameter ρ from Kendall's τ.
+    3. t-copula fit: estimate nu (degrees of freedom) via profile MLE on
+       a coarse grid. Copula parameter rho from Kendall's τ.
     4. Lower-tail dependence coefficient:
-           λ_L(i,j) = 2 * t_{ν+1}( -sqrt((ν+1)*(1-ρ)/(1+ρ)) )
+           λ_L(i,j) = 2 * t_{nu+1}( -sqrt((nu+1)*(1-rho)/(1+rho)) )
     5. Joint-crash probability via copula CDF at the 1% quantile.
 
 All computation is NumPy/SciPy; no extra deps. Safe defaults for warm-up.
 """
-import numpy as np
-from scipy.stats import t as student_t, kendalltau, norm
 from collections import deque
-from typing import Dict, List, Optional, Tuple
+from typing import ClassVar
+
+import numpy as np
+from scipy.stats import kendalltau
+from scipy.stats import t as student_t
 
 
 class GARCH11:
     """Minimal GARCH(1,1) volatility estimator.
 
-    σ_t² = ω + α·r_{t-1}² + β·σ_{t-1}²
+    sigma_t² = ω + alpha·r_{t-1}² + β·sigma_{t-1}²
 
     Uses fast closed-form moment estimates rather than full MLE to stay
     under 1 ms per update; good enough for real-time filtering of
@@ -56,7 +58,7 @@ class GARCH11:
         return self._var
 
     def _calibrate(self):
-        """Coarse moment-match calibration of ω given fixed α + β."""
+        """Coarse moment-match calibration of ω given fixed alpha + β."""
         r = np.array(self._returns, dtype=np.float64)
         r = r[np.isfinite(r)]
         if len(r) < 20:
@@ -64,7 +66,7 @@ class GARCH11:
         long_run_var = float(np.var(r))
         if long_run_var <= 0:
             return
-        # LR var = ω / (1 - α - β)
+        # LR var = ω / (1 - alpha - β)
         persistence = self.alpha + self.beta
         if persistence >= 0.999:
             persistence = 0.98
@@ -75,7 +77,7 @@ class GARCH11:
         return float(np.sqrt(max(self._var, 1e-10)))
 
     def standardize(self, ret: float) -> float:
-        """Return standardized residual z_t = r_t / σ_t."""
+        """Return standardized residual z_t = r_t / sigma_t."""
         s = self.sigma()
         return float(ret / s) if s > 1e-10 else 0.0
 
@@ -84,16 +86,16 @@ class TCopulaTailDependence:
     """t-copula + GARCH(1,1) tail dependence estimator.
 
     Operates on market *segments* rather than individual assets to keep
-    the correlation matrix small (5×5) and the copula fit cheap.
+    the correlation matrix small (5x5) and the copula fit cheap.
 
     Segments mirror CISS: equities, forex, spreads, credit, volatility.
     """
 
-    SEGMENTS = ["equities", "forex", "spreads", "credit", "volatility"]
+    SEGMENTS: ClassVar = ["equities", "forex", "spreads", "credit", "volatility"]
 
     # Which tickers contribute to which segment.  Missing tickers are
     # silently skipped, so the model degrades cleanly to a subset.
-    SEGMENT_TICKERS: Dict[str, List[str]] = {
+    SEGMENT_TICKERS: ClassVar[dict[str, list[str]]] = {
         "equities":   ["SPY", "QQQ", "DIA", "IWM", "XLF"],
         "forex":      ["EURUSD", "GBPUSD", "USDJPY"],
         "spreads":    ["SPY", "QQQ", "JPM", "GS", "BAC"],  # spread-derived returns
@@ -103,8 +105,8 @@ class TCopulaTailDependence:
 
     def __init__(self, window: int = 500):
         self.window = window
-        self._garch: Dict[str, GARCH11] = {seg: GARCH11(window) for seg in self.SEGMENTS}
-        self._residuals: Dict[str, deque] = {seg: deque(maxlen=window) for seg in self.SEGMENTS}
+        self._garch: dict[str, GARCH11] = {seg: GARCH11(window) for seg in self.SEGMENTS}
+        self._residuals: dict[str, deque] = {seg: deque(maxlen=window) for seg in self.SEGMENTS}
         self._nu: float = 8.0  # t-copula degrees of freedom (will be fit)
         self._rho: np.ndarray = np.eye(len(self.SEGMENTS))
         self._lambda_L: np.ndarray = np.zeros((len(self.SEGMENTS), len(self.SEGMENTS)))
@@ -112,7 +114,7 @@ class TCopulaTailDependence:
         self._update_counter: int = 0
 
     # ── public API ──────────────────────────────────────────────────
-    def update(self, tick_assets: dict) -> Dict:
+    def update(self, tick_assets: dict) -> dict:
         """Feed a tick; return current tail-dependence snapshot."""
         # 1. Compute a synthetic segment return as equal-weighted average
         segment_returns = self._segment_returns(tick_assets)
@@ -157,16 +159,16 @@ class TCopulaTailDependence:
         # P_joint ≈ q * avg_λ_L  (monotone in both)
         return float(np.clip(quantile * (1.0 + avg_lam * (n - 1)), 0.0, 1.0))
 
-    def get_snapshot(self) -> Dict:
+    def get_snapshot(self) -> dict:
         return self._snapshot(warmup=not self._warm, observations=self._min_obs())
 
     # ── internals ───────────────────────────────────────────────────
     def _min_obs(self) -> int:
         return min(len(self._residuals[s]) for s in self.SEGMENTS)
 
-    def _segment_returns(self, assets: dict) -> Dict[str, Optional[float]]:
+    def _segment_returns(self, assets: dict) -> dict[str, float | None]:
         """Equal-weighted log return across each segment's tickers."""
-        out: Dict[str, Optional[float]] = {}
+        out: dict[str, float | None] = {}
         for seg, tickers in self.SEGMENT_TICKERS.items():
             vals = []
             for t in tickers:
@@ -194,7 +196,7 @@ class TCopulaTailDependence:
     @staticmethod
     def _kendall_rho(U: np.ndarray) -> np.ndarray:
         """Correlation matrix for t-copula via Kendall's τ.
-        ρ = sin(π·τ/2)
+        rho = sin(π·τ/2)
         """
         n_seg = U.shape[1]
         rho = np.eye(n_seg)
@@ -230,8 +232,8 @@ class TCopulaTailDependence:
 
     @staticmethod
     def _fit_nu(U: np.ndarray, rho: np.ndarray) -> float:
-        """Profile log-likelihood over a coarse grid of ν."""
-        # Transform pseudo-obs through t-quantile for candidate ν
+        """Profile log-likelihood over a coarse grid of nu."""
+        # Transform pseudo-obs through t-quantile for candidate nu
         n, d = U.shape
         try:
             rho_inv = np.linalg.inv(rho)
@@ -266,7 +268,7 @@ class TCopulaTailDependence:
 
     @staticmethod
     def _tail_dependence_matrix(rho: np.ndarray, nu: float) -> np.ndarray:
-        """λ_L(i,j) = 2·F_{ν+1}( -sqrt((ν+1)·(1-ρ)/(1+ρ)) )"""
+        """λ_L(i,j) = 2·F_{nu+1}( -sqrt((nu+1)·(1-rho)/(1+rho)) )"""
         n = rho.shape[0]
         L = np.zeros_like(rho)
         for i in range(n):
@@ -281,7 +283,7 @@ class TCopulaTailDependence:
                 L[i, j] = float(np.clip(lam, 0.0, 1.0))
         return L
 
-    def _snapshot(self, warmup: bool, observations: int) -> Dict:
+    def _snapshot(self, warmup: bool, observations: int) -> dict:
         n = len(self.SEGMENTS)
         triu = np.triu_indices(n, k=1)
         avg_lam = float(np.mean(self._lambda_L[triu])) if self._warm else 0.0

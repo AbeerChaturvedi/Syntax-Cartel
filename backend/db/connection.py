@@ -2,9 +2,10 @@
 Database connection module for Project Velure.
 Async PostgreSQL connection pool using asyncpg.
 """
-import asyncpg
 import os
 from contextlib import asynccontextmanager
+
+import asyncpg
 
 _pool = None
 
@@ -41,7 +42,7 @@ async def get_connection():
 async def insert_market_metric(conn, data: dict):
     """Insert a computed market metric into the fact table."""
     await conn.execute("""
-        INSERT INTO fact_market_metrics 
+        INSERT INTO fact_market_metrics
         (time_id, asset_id, source_id, price, price_change, spread_bps,
          implied_vol, volume, anomaly_score_if, anomaly_score_lstm,
          anomaly_score_combined, ciss_score, distance_default, prob_default, is_degraded)

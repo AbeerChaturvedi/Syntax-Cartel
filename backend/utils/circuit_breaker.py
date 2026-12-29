@@ -3,8 +3,8 @@ Project Velure — Circuit Breaker
 Prevents cascading failures when downstream services (Redis, PostgreSQL) are unhealthy.
 """
 import time
-import asyncio
 from enum import Enum
+
 from utils.logger import get_logger
 
 log = get_logger("circuit_breaker")
@@ -19,7 +19,7 @@ class CircuitState(Enum):
 class CircuitBreaker:
     """
     Async-compatible circuit breaker.
-    
+
     - CLOSED: Normal operation. Tracks failures.
     - OPEN: After `failure_threshold` consecutive failures, trips open.
              All calls fail fast for `recovery_timeout` seconds.
@@ -39,8 +39,8 @@ class CircuitBreaker:
 
     @property
     def state(self) -> CircuitState:
-        if self._state == CircuitState.OPEN:
-            if time.monotonic() - self._last_failure_time >= self.recovery_timeout:
+        if (self._state == CircuitState.OPEN
+                and time.monotonic() - self._last_failure_time >= self.recovery_timeout):
                 self._state = CircuitState.HALF_OPEN
                 log.info(f"Circuit '{self.name}' → HALF_OPEN (probing)")
         return self._state

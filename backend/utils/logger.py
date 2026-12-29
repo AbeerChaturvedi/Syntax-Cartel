@@ -2,11 +2,10 @@
 Project Velure — Structured Logging
 JSON-formatted logs for production observability.
 """
-import logging
 import json
+import logging
 import sys
-import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 
 class VelureJSONFormatter(logging.Formatter):
@@ -14,7 +13,7 @@ class VelureJSONFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         log_entry = {
-            "ts": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
+            "ts": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "msg": record.getMessage(),

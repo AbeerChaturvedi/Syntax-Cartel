@@ -1,9 +1,8 @@
-from fastapi import APIRouter, HTTPException
 import numpy as np
-from scipy.stats import norm, skew, kurtosis
-
-from ingestion.simulator import simulator
+from fastapi import APIRouter, HTTPException
 from features.state_builder import state_builder
+from ingestion.simulator import simulator
+from scipy.stats import kurtosis, norm, skew
 
 router = APIRouter()
 

@@ -1,11 +1,11 @@
 import hashlib
 import json
-from fastapi import APIRouter, HTTPException
 
+from fastapi import APIRouter, HTTPException
+from globals import _active_checkpoint_hash, _active_model_version, _db_available, _db_pool
+from ingestion.watermark import watermark
 from utils.alerting import alert_dispatcher
 from utils.model_persistence import get_checkpoint_manager
-from ingestion.watermark import watermark
-from globals import _db_available, _db_pool, _active_model_version, _active_checkpoint_hash
 
 router = APIRouter()
 
@@ -42,7 +42,7 @@ async def watermark_status():
     return watermark.status()
 
 @router.get("/api/audit")
-async def audit_log(limit: int = 50, event_type: str = None):
+async def audit_log(limit: int = 50, event_type: str | None = None):
     """
     Recent audit_log rows (most recent first).
     Empty result if Postgres is unavailable — callers should treat that

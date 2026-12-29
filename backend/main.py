@@ -5,23 +5,20 @@ Real-Time Financial Crisis Early Warning System
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-
-from utils.config import CORS_ORIGINS, API_KEY, RATE_LIMIT_PER_MINUTE
-from utils.middleware import SecurityMiddleware
-
 from lifecycle import lifespan
-
-from Routes.system import router as system_router
+from Routes.audit import router as audit_router
+from Routes.backtest import router as backtest_router
+from Routes.historical import router as historical_router
 from Routes.models import router as models_router
-from Routes.stress import router as stress_router
-from Routes.websocket import router as websocket_router
 from Routes.news import router as news_router
 from Routes.portfolio import router as portfolio_router
-from Routes.historical import router as historical_router
-from Routes.backtest import router as backtest_router
 from Routes.replay import router as replay_router
-from Routes.audit import router as audit_router
 from Routes.Speed import router as speed_router
+from Routes.stress import router as stress_router
+from Routes.system import router as system_router
+from Routes.websocket import router as websocket_router
+from utils.config import API_KEY, CORS_ORIGINS, RATE_LIMIT_PER_MINUTE
+from utils.middleware import SecurityMiddleware
 
 # ── FastAPI App ──────────────────────────────────────────────────────
 app = FastAPI(

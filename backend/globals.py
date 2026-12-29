@@ -1,16 +1,17 @@
 import json
+import time
 from collections import deque
-from typing import List, Optional
-from fastapi import WebSocket
 
-from utils.config import DEFAULT_TICK_RATE, DATA_MODE
+from fastapi import WebSocket
+from utils.config import DATA_MODE, DEFAULT_TICK_RATE
 from utils.logger import ws_log
 from utils.model_persistence import CHECKPOINT_VERSION
+
 
 class ConnectionManager:
     """Manages WebSocket connections for live dashboard broadcasting."""
     def __init__(self):
-        self.active_connections: List[WebSocket] = []
+        self.active_connections: list[WebSocket] = []
 
     async def connect(self, websocket: WebSocket):
         await websocket.accept()
@@ -26,7 +27,7 @@ class ConnectionManager:
         """Broadcast to all connected clients — serialize once, fan out."""
         if not self.active_connections:
             return
-        
+
         message = json.dumps(data, default=str)
         dead_connections = []
         for connection in self.active_connections:
@@ -35,7 +36,7 @@ class ConnectionManager:
             except Exception as e:
                 dead_connections.append(connection)
                 ws_log.warning(f"Failed to send to client: {e}")
-        
+
         for dead in dead_connections:
             self.disconnect(dead)
 
@@ -57,7 +58,7 @@ _last_crisis_ckpt_ts = 0.0
 
 _news_cache = {"data": None, "timestamp": 0.0}
 
-import time
+
 _system_metrics = {
     "start_time": time.time(),
     "total_ticks_processed": 0,

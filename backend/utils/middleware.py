@@ -4,9 +4,8 @@ Rate limiting, API key validation, and request logging.
 """
 import time
 from collections import defaultdict
-from typing import Optional
 
-from fastapi import Request, HTTPException
+from fastapi import Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 

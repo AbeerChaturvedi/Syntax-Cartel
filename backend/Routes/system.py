@@ -1,10 +1,11 @@
-from fastapi import APIRouter
-import globals as g
-from ingestion.simulator import simulator
-from ingestion.redis_streams import redis_streams
-from utils.circuit_breaker import redis_circuit, db_circuit
-from utils.config import ENABLE_SIMULATOR
 import time
+
+import globals as g
+from fastapi import APIRouter
+from ingestion.redis_streams import redis_streams
+from ingestion.simulator import simulator
+from utils.circuit_breaker import db_circuit, redis_circuit
+from utils.config import ENABLE_SIMULATOR
 
 router = APIRouter()
 

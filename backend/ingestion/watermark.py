@@ -1,39 +1,21 @@
-"""
-Event-Time Watermarking for stream alignment.
+"""Track producer timestamps and retain independent per-source snapshots.
 
-The problem: heterogeneous feeds arrive at different frequencies and with
-different latencies.  Equity ticks can arrive sub-second while FRED macro
-indicators arrive every 15 minutes.  If the inference pipeline compares
-a *stale* bond yield with a *fresh* equity price, the copula and LSTM
-models will misinterpret the temporal drift as correlation breakdown and
-emit false-positive crisis alerts — the exact failure mode the research
-paper calls out as the single biggest point of failure.
-
-The fix:
-    1. Tag every ingested tick with its SOURCE event_ms (not wall-clock
-       processing time).
-    2. Track a global watermark = max_event_ms - bounded_lateness_ms.
-       Anything arriving with event_ms < watermark is "late"; we do NOT
-       retroactively re-fire inference for it.
-    3. For each source, remember the last-known-good (LKG) tick.  When
-       a window is ready to emit but a source has gone silent past the
-       watermark, substitute the LKG value and set is_degraded=True so
-       downstream can reason about partial-truth state.
-
-This module is intentionally in-process and lock-free (asyncio-safe) —
-no Kafka / Flink dependency.
+The global boundary is inclusive. An on-time observation must also move
+its own source forward to advance its snapshot. First timestamp wins on
+ties. Some producers timestamp assembled batches, not individual trades.
+State is local to this event loop and resets on restart.
 """
 import time
 from collections import deque
+from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
 
 
 @dataclass
 class _SourceState:
     last_event_ms: int = 0
     last_seen_wall: float = field(default_factory=time.time)
-    lkg_tick: Optional[dict] = None  # last-known-good payload
+    lkg_tick: dict | None = None  # last-known-good payload
     count: int = 0
     late_count: int = 0
     degraded: bool = False
@@ -57,9 +39,11 @@ class EventTimeWatermark:
     """
 
     def __init__(self, lateness_ms: int = 300):
-        self.lateness_ms = int(lateness_ms)
-        self._sources: Dict[str, _SourceState] = {}
-        self._source_staleness_ms: Dict[str, int] = {}
+        if type(lateness_ms) is not int or lateness_ms < 0:
+            raise ValueError("Expected nonnegative integer lateness")
+        self.lateness_ms = lateness_ms
+        self._sources: dict[str, _SourceState] = {}
+        self._source_staleness_ms: dict[str, int] = {}
         self._max_event_ms: int = 0
         # Rolling window of observed lateness for observability
         self._lateness_samples: deque = deque(maxlen=500)
@@ -76,21 +60,22 @@ class EventTimeWatermark:
         Mutates and returns `tick_data`.  If the source is previously
         unknown, it's auto-registered with a 10-second staleness bound.
         """
+        event_ms = tick_data.get("epoch_ms")
+        if type(event_ms) is not int or event_ms < 0:
+            raise ValueError("epoch_ms must be a nonnegative integer")
         if source not in self._sources:
             self.register_source(source, stale_after_ms=10_000)
 
         state = self._sources[source]
-        event_ms = int(tick_data.get("epoch_ms") or (time.time() * 1000))
-
-        # Late event? — watermark has already passed it.
-        if event_ms < self._max_event_ms - self.lateness_ms:
+        late = event_ms < self._max_event_ms - self.lateness_ms
+        advances = not late and (state.lkg_tick is None or event_ms > state.last_event_ms)
+        tick_data["is_late"] = late
+        tick_data["advances_source"] = advances
+        if late:
             state.late_count += 1
-            tick_data["is_late"] = True
-        else:
-            tick_data["is_late"] = False
+        if advances:
             state.last_event_ms = event_ms
             state.last_seen_wall = time.time()
-            state.lkg_tick = tick_data
 
         state.count += 1
         self._max_event_ms = max(self._max_event_ms, event_ms)
@@ -100,22 +85,24 @@ class EventTimeWatermark:
         self._lateness_samples.append(max(0, wall_ms - event_ms))
 
         # Compute global watermark + degraded-source list
-        watermark_ms = self._max_event_ms - self.lateness_ms
+        watermark_ms = max(0, self._max_event_ms - self.lateness_ms)
         degraded = self._check_staleness()
 
         tick_data["watermark_ms"] = int(watermark_ms)
         tick_data["is_degraded"] = bool(degraded)
         tick_data["degraded_sources"] = degraded
+        if advances:
+            state.lkg_tick = deepcopy(tick_data)
         return tick_data
 
     # ── LKG patching ────────────────────────────────────────────────
-    def patch_with_lkg(self, sources: List[str]) -> Dict[str, Optional[dict]]:
+    def patch_with_lkg(self, sources: list[str]) -> dict[str, dict | None]:
         """Return LKG ticks for the listed sources (used when a window
         is ready to emit but a source has gone silent)."""
-        return {s: self._sources[s].lkg_tick if s in self._sources else None for s in sources}
+        return {s: deepcopy(self._sources[s].lkg_tick) if s in self._sources else None for s in sources}
 
     # ── observability ───────────────────────────────────────────────
-    def status(self) -> Dict:
+    def status(self) -> dict:
         now_wall = time.time()
         now_ms = int(now_wall * 1000)
         sources = {}
@@ -143,9 +130,9 @@ class EventTimeWatermark:
         }
 
     # ── internals ───────────────────────────────────────────────────
-    def _check_staleness(self) -> List[str]:
+    def _check_staleness(self) -> list[str]:
         now = time.time()
-        stale: List[str] = []
+        stale: list[str] = []
         for name, st in self._sources.items():
             if st.count == 0:
                 continue
@@ -159,7 +146,7 @@ class EventTimeWatermark:
         return stale
 
 
-def _percentile(data: List[float], q: float) -> float:
+def _percentile(data: list[float], q: float) -> float:
     if not data:
         return 0.0
     s = sorted(data)

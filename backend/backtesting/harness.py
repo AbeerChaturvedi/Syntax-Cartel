@@ -21,16 +21,14 @@ import asyncio
 import json
 import time
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
 
 import numpy as np
-
-from backtesting.historical_crises import HISTORICAL_CRISES, CrisisWindow, get_by_name
 from ingestion.replay import HistoricalReplay
 from models.ensemble import ensemble
 from utils.config import REPLAY_DATA_DIR
 from utils.logger import pipeline_log
 
+from backtesting.historical_crises import HISTORICAL_CRISES, CrisisWindow, get_by_name
 
 RESULTS_PATH = Path(REPLAY_DATA_DIR).parent / "backtest_results.json"
 
@@ -39,10 +37,10 @@ class BacktestHarness:
     """Runs the live ensemble against labeled crisis windows."""
 
     def __init__(self):
-        self._last_results: Dict = {}
+        self._last_results: dict = {}
         self._running = False
 
-    async def run(self, crisis_names: Optional[List[str]] = None, speed_multiplier: float = 5000.0) -> Dict:
+    async def run(self, crisis_names: list[str] | None = None, speed_multiplier: float = 5000.0) -> dict:
         """Backtest against one or more crisis windows.  Blocks until done."""
         if self._running:
             return {"ok": False, "reason": "backtest already running"}
@@ -75,7 +73,7 @@ class BacktestHarness:
         finally:
             self._running = False
 
-    def latest(self) -> Dict:
+    def latest(self) -> dict:
         if self._last_results:
             return self._last_results
         if RESULTS_PATH.exists():
@@ -85,11 +83,11 @@ class BacktestHarness:
                 pass
         return {"ok": False, "reason": "no backtest has been run"}
 
-    def status(self) -> Dict:
+    def status(self) -> dict:
         return {"running": self._running, "has_results": bool(self._last_results) or RESULTS_PATH.exists()}
 
     # ── per-crisis execution ───────────────────────────────────────
-    async def _run_single(self, crisis: CrisisWindow, speed_multiplier: float) -> Dict:
+    async def _run_single(self, crisis: CrisisWindow, speed_multiplier: float) -> dict:
         replay = HistoricalReplay()
         frames_loaded = replay.load_window(
             start_date=crisis.lookback_start,
@@ -103,9 +101,9 @@ class BacktestHarness:
             }
 
         # Collect date-indexed scores + labels
-        per_date_scores: Dict[str, float] = {}
-        per_date_labels: Dict[str, int] = {}
-        first_alert_date: Optional[str] = None
+        per_date_scores: dict[str, float] = {}
+        per_date_labels: dict[str, int] = {}
+        first_alert_date: str | None = None
 
         async def on_tick(tick: dict):
             nonlocal first_alert_date
@@ -141,11 +139,11 @@ class BacktestHarness:
         scores = np.array([per_date_scores[d] for d in dates], dtype=np.float64)
         labels = np.array([per_date_labels[d] for d in dates], dtype=np.int32)
 
-        fpr, tpr, thr = _roc_curve(labels, scores)
+        fpr, tpr, _thr = _roc_curve(labels, scores)
         auc = _auc(fpr, tpr)
 
         # Lead time: trigger_date minus first alert (positive = ahead of event)
-        lead_days: Optional[int] = None
+        lead_days: int | None = None
         if first_alert_date is not None:
             try:
                 import datetime as _dt
@@ -181,12 +179,12 @@ class BacktestHarness:
         }
 
     # ── helpers ────────────────────────────────────────────────────
-    def _select_windows(self, names: Optional[List[str]]) -> List[CrisisWindow]:
+    def _select_windows(self, names: list[str] | None) -> list[CrisisWindow]:
         if not names:
             return list(HISTORICAL_CRISES)
         return [get_by_name(n) for n in names]
 
-    def _summarize(self, results: List[dict]) -> Dict:
+    def _summarize(self, results: list[dict]) -> dict:
         valid = [r for r in results if r.get("ok")]
         if not valid:
             return {"n": 0, "mean_auc": None, "median_lead_days": None}
@@ -203,7 +201,7 @@ class BacktestHarness:
 
 
 # ── ROC/AUC (no sklearn dependency to keep this importable at boot) ─
-def _roc_curve(labels: np.ndarray, scores: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _roc_curve(labels: np.ndarray, scores: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     order = np.argsort(-scores)
     y = labels[order]
     s = scores[order]

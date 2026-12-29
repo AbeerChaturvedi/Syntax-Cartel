@@ -6,13 +6,13 @@ Uses reconstruction error as anomaly signal.
 NORMALIZATION STRATEGY
 ----------------------
 State vector from state_builder.py contains 4 features per asset:
-  [latest_return, vol, mean_return, max_abs_return] × 15 assets = 60 dims
+  [latest_return, vol, mean_return, max_abs_return] x 15 assets = 60 dims
 
 Measured distributions from live Finnhub data:
   - return:       range ±0.003,  scale by 300
-  - vol:          range 0–0.003, scale by 300
+  - vol:          range 0-0.003, scale by 300
   - mean_return:  range ±0.0001, scale by 10000
-  - max_abs_ret:  range 0–0.003, scale by 300
+  - max_abs_ret:  range 0-0.003, scale by 300
 
 We apply these fixed per-feature-type scales so every feature lands in ~[-1, 1].
 This eliminates the rolling Z-score instability (non-zero-mean features,
@@ -23,15 +23,16 @@ THRESHOLD STRATEGY
 Fixed training threshold is unreliable because the model's reconstruction quality
 depends on random weight initialization. Instead we use an ADAPTIVE threshold:
 - Collect the first 200 real MSE observations (warm-up phase)
-- Set threshold = 90th percentile of warm-up MSEs × 1.5
+- Set threshold = 90th percentile of warm-up MSEs x 1.5
 - Update threshold slowly (every 500 ticks) using a long EWM window
 - Result: "calm = low score, anomaly = high score" relative to recent baseline
 """
+import os
+from collections import deque
+
 import numpy as np
 import torch
 import torch.nn as nn
-import os
-from collections import deque
 
 MODEL_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "models", "lstm_autoencoder.pt")
 
@@ -39,9 +40,9 @@ MODEL_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "models", "ls
 # Based on measured live data distributions. Brings all features to ~[-1, 1].
 _FEATURE_SCALES = np.array([
     300.0,    # slot 0: latest_return   (±0.003 → ±0.9)
-    300.0,    # slot 1: vol             (0–0.003 → 0–0.9)
+    300.0,    # slot 1: vol             (0-0.003 → 0-0.9)
     10000.0,  # slot 2: mean_return     (±0.0001 → ±1.0)
-    300.0,    # slot 3: max_abs_return  (0–0.003 → 0–0.9)
+    300.0,    # slot 3: max_abs_return  (0-0.003 → 0-0.9)
 ] * 15, dtype=np.float32)  # repeat for all 15 assets = 60 dims
 
 
@@ -141,7 +142,7 @@ class TemporalAnomalyDetector:
         if not self._threshold_calibrated:
             self._warmup_mses.append(mse)
             if len(self._warmup_mses) >= self.WARMUP_TICKS:
-                # Set threshold = 90th percentile × 3.0 safety margin.
+                # Set threshold = 90th percentile x 3.0 safety margin.
                 # This means calm ticks score ~25-35%, true crashes score >70%.
                 self.threshold = float(np.percentile(self._warmup_mses, 90)) * 3.0
                 self.threshold = max(self.threshold, 1e-6)
@@ -151,7 +152,7 @@ class TemporalAnomalyDetector:
 
         # Periodically update threshold using recent MSE history (slow adaptation)
         if self._tick_count % self.THRESHOLD_UPDATE_INTERVAL == 0 and len(self._mse_history) >= 100:
-            # Use 90th pct of recent history × 3.0. This drifts slowly with
+            # Use 90th pct of recent history x 3.0. This drifts slowly with
             # market regime changes but won't instantly collapse on a crash.
             candidate = float(np.percentile(list(self._mse_history)[-500:], 90)) * 3.0
             # Blend 90% old threshold + 10% new candidate to prevent sudden jumps
@@ -159,7 +160,7 @@ class TemporalAnomalyDetector:
             self.threshold = max(self.threshold, 1e-6)
         # ── Score: sigmoid of (mse / threshold) ─────────────────────────────
         # With 3x threshold, ratio for calm = ~0.33, ratio for crash = >>1
-        # ratio=0.33 → score ~0.19  (calm normal)  
+        # ratio=0.33 → score ~0.19  (calm normal)
         # ratio=0.67 → score ~0.38  (mild stress)
         # ratio=1.00 → score ~0.60  (borderline anomaly)
         # ratio=2.00 → score ~0.90  (strong anomaly)
@@ -217,7 +218,7 @@ class TemporalAnomalyDetector:
         np.random.seed(42)
         n_sequences = 400
 
-        # Each sequence is 4 feature types × 15 assets, all in scaled space.
+        # Each sequence is 4 feature types x 15 assets, all in scaled space.
         # Returns/vol/max: AR(1) with std ~ 0.5 (normal market has ~0.5 after scaling)
         # Mean return:    AR(1) with std ~ 0.3 (tends to be smaller)
         data = np.zeros((n_sequences, self.seq_length, self.input_dim), dtype=np.float32)
@@ -225,7 +226,7 @@ class TemporalAnomalyDetector:
             for asset_idx in range(15):
                 for feat_slot in range(4):
                     col = asset_idx * 4 + feat_slot
-                    phi = 0.7 + 0.2 * np.random.random()  # AR persistence 0.7–0.9
+                    phi = 0.7 + 0.2 * np.random.random()  # AR persistence 0.7-0.9
                     # Targets ~unit variance in scaled space
                     target_std = 0.4 if feat_slot == 2 else 0.6  # mean_ret is tighter
                     noise_scale = target_std * np.sqrt(1.0 - phi ** 2)
@@ -242,7 +243,7 @@ class TemporalAnomalyDetector:
         # Train in mini-batches for stability
         batch_size = 32
         n_epochs = 80
-        for epoch in range(n_epochs):
+        for _epoch in range(n_epochs):
             idx = np.random.permutation(n_sequences)
             for start in range(0, n_sequences, batch_size):
                 batch = dataset[idx[start:start + batch_size]]
@@ -264,7 +265,7 @@ class TemporalAnomalyDetector:
             self.threshold = float(np.percentile(mse_values, 90)) * 3.0
             self.threshold = max(self.threshold, 1e-6)
 
-    def save(self, path: str = None):
+    def save(self, path: str | None = None):
         os.makedirs(os.path.dirname(MODEL_PATH), exist_ok=True)
         torch.save({
             "model_state_dict": self.model.state_dict(),
@@ -272,7 +273,7 @@ class TemporalAnomalyDetector:
             "threshold_calibrated": self._threshold_calibrated,
         }, path or MODEL_PATH)
 
-    def load(self, path: str = None):
+    def load(self, path: str | None = None):
         p = path or MODEL_PATH
         if os.path.exists(p):
             checkpoint = torch.load(p, map_location=self.device, weights_only=False)

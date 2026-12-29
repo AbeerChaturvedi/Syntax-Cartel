@@ -9,10 +9,11 @@ Graceful Degradation:
     If Redis is unavailable, falls back to in-process queue (asyncio.Queue).
 """
 import asyncio
+import contextlib
 import json
-import time
 import os
-from typing import Optional, Dict, Callable, Any
+import time
+from typing import Any
 
 try:
     import redis.asyncio as aioredis
@@ -24,7 +25,7 @@ except ImportError:
 class RedisStreamManager:
     """
     Manages Redis Streams for event-driven data pipeline.
-    
+
     Streams:
         - stream:market_ticks   : Raw tick data from simulator/live feeds
         - stream:inference       : Processed inference results
@@ -43,7 +44,7 @@ class RedisStreamManager:
     TRIM_APPROXIMATE = True
 
     def __init__(self):
-        self._redis: Optional[Any] = None
+        self._redis: Any | None = None
         self._connected = False
         self._fallback_queue: asyncio.Queue = asyncio.Queue(maxsize=5000)
         self._use_fallback = False
@@ -87,8 +88,9 @@ class RedisStreamManager:
                     await self._redis.xgroup_create(
                         stream, self.CONSUMER_GROUP, id="0", mkstream=True
                     )
-                except Exception:
-                    pass  # Group already exists
+                except aioredis.ResponseError as error:
+                    if "BUSYGROUP" not in str(error):
+                        raise
 
             print(f"[REDIS] Connected to {redis_url}")
             return True
@@ -118,10 +120,8 @@ class RedisStreamManager:
                 self._fallback_queue.put_nowait(tick_data)
             except asyncio.QueueFull:
                 # Drop oldest — graceful degradation
-                try:
+                with contextlib.suppress(asyncio.QueueEmpty):
                     self._fallback_queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    pass
                 self._fallback_queue.put_nowait(tick_data)
             self._metrics["ticks_published"] += 1
             return f"fallback-{self._metrics['ticks_published']}"
@@ -152,7 +152,7 @@ class RedisStreamManager:
             self._metrics["fallback_mode"] = True
             return await self.publish_tick(tick_data)
 
-    async def consume_tick(self, timeout_ms: int = 250) -> Optional[dict]:
+    async def consume_tick(self, timeout_ms: int = 250) -> dict | None:
         """
         Consume next tick from the stream.
         Uses consumer groups for exactly-once processing semantics.
@@ -179,7 +179,7 @@ class RedisStreamManager:
             if not results:
                 return None
 
-            for stream_name, messages in results:
+            for _stream_name, messages in results:
                 for msg_id, fields in messages:
                     tick_data = json.loads(fields["data"])
 

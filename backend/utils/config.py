@@ -3,6 +3,7 @@ Project Velure — Centralized Configuration
 All tunable parameters in one place. Environment variables override defaults.
 """
 import os
+
 from dotenv import load_dotenv
 
 load_dotenv()
